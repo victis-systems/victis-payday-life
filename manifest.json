@@ -1,0 +1,21 @@
+{
+  "id": "/",
+  "name": "Payday Life",
+  "short_name": "Payday Life",
+  "description": "Log shifts, breaks, overtime and tips. See your next paycheck and the bills due before it. No ads, no tracking, no account.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f4f6f3",
+  "theme_color": "#0f5c47",
+  "categories": [
+    "finance",
+    "productivity"
+  ],
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
