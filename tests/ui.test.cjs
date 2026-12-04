@@ -227,3 +227,173 @@ test("a block code makes an AI key, then adds the credits", async () => {
   assert.equal(app.stored().ai.key, "k_test");
   assert.match(app.text(), /AI balance 500,000 credits/);
 });
+
+// ---- What people ask for in other F-Droid shift and money apps --------------------------------------------
+
+function addShift(app, date, start, end, more) {
+  app.click("[data-tab=shifts]");
+  app.click("[data-act=add-shift]");
+  if (date) app.set("f-date", date);
+  app.set("f-start", start);
+  app.set("f-end", end);
+  for (const k in more || {}) app.set(k, more[k]);
+  app.click("[data-act=save-shift]");
+}
+
+test("amounts can be typed with a decimal comma", () => {
+  const app = open();
+  const P = app.w.PayMath, t = P.today();
+  app.click("[data-act=setup]");
+  app.set("f-rate", "15,50");
+  app.set("f-payday", P.addDays(t, 6));
+  app.set("f-covers", P.addDays(t, 1));
+  app.click("[data-act=save-setup]");
+  assert.equal(app.stored().settings.rate, 15.5);
+  addShift(app, t, "09:00", "13:00", { "f-cash": "10,50", "f-card": "1.234,56" });
+  const sh = app.stored().shifts[0];
+  assert.equal(sh.cashTips, 10.5);
+  assert.equal(sh.cardTips, 1234.56);
+  app.click("[data-tab=home]");
+  app.set("f-have", "1,050");
+  app.click("[data-act=save-have]");
+  assert.equal(app.stored().moneyNow, 1050);
+  assert.deepEqual(app.errors, []);
+  app.close();
+});
+
+test("deleting a shift or a bill can be undone", () => {
+  const app = open();
+  const P = app.w.PayMath, t = P.today();
+  setUp(app);
+  addShift(app, t, "09:00", "17:00");
+  app.click("[data-shift]");
+  app.click("[data-act=delete-shift]");
+  assert.equal(app.stored().shifts.length, 0);
+  assert.match(app.d.getElementById("toast").textContent, /Shift deleted/);
+  app.click("[data-act=toast-undo]");
+  assert.equal(app.stored().shifts.length, 1);
+
+  app.click("[data-tab=bills]");
+  app.click("[data-act=add-bill]");
+  app.set("f-bname", "Phone");
+  app.set("f-bamt", "40");
+  app.click("[data-act=save-bill]");
+  app.click("[data-bill]");
+  app.click("[data-act=delete-bill]");
+  assert.equal(app.stored().bills.length, 0);
+  app.click("[data-act=toast-undo]");
+  assert.equal(app.stored().bills.length, 1);
+  assert.match(app.text(), /Phone · \$40/);
+  app.close();
+});
+
+test("a wrong clock-in time can be fixed, and a mistaken clock-in cancelled and undone", () => {
+  const app = open();
+  setUp(app);
+  app.click("[data-act=clock-in]");
+  const before = app.stored().clock.startedAt;
+  app.click("[data-act=clock-fix]");
+  const d = new app.w.Date(before - 45 * 60000);
+  const pad = (n) => String(n).padStart(2, "0");
+  app.set("f-cdate", d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()));
+  app.set("f-ctime", pad(d.getHours()) + ":" + pad(d.getMinutes()));
+  app.click("[data-act=save-clockfix]");
+  const after = app.stored().clock.startedAt;
+  assert.ok(before - after > 40 * 60000, "start moved earlier");
+  assert.match(app.text(), /On the clock since/);
+
+  app.click("[data-act=clock-fix]");
+  app.set("f-ctime", "23:59");
+  app.set("f-cdate", app.w.PayMath.addDays(app.w.PayMath.today(), 1));
+  app.click("[data-act=save-clockfix]");
+  assert.match(app.text(), /hasn't happened yet/);
+
+  app.click("[data-act=cancel-clock]");
+  assert.equal(app.stored().clock, null);
+  app.click("[data-act=toast-undo]");
+  assert.ok(app.stored().clock, "undo puts the clock back");
+  app.close();
+});
+
+test("a new shift can take the last shift's times, and a shift can be copied to another day", () => {
+  const app = open();
+  const P = app.w.PayMath, t = P.today();
+  setUp(app);
+  addShift(app, P.addDays(t, -1), "10:00", "18:30", { "f-break": "30" });
+  app.click("[data-act=add-shift]");
+  assert.match(app.text(), /Same times as last shift: 10:00 AM to 6:30 PM/);
+  app.click("[data-act=fill-last]");
+  assert.equal(app.d.getElementById("f-start").value, "10:00");
+  assert.equal(app.d.getElementById("f-end").value, "18:30");
+  assert.equal(app.d.getElementById("f-break").value, "30");
+  app.click("[data-act=save-shift]");
+  assert.equal(app.stored().shifts.length, 2);
+
+  app.click("[data-shift]");
+  app.click("[data-act=copy-shift]");
+  assert.equal(app.d.getElementById("f-start").value, "10:00");
+  app.set("f-date", P.addDays(t, -2));
+  app.click("[data-act=save-shift]");
+  assert.equal(app.stored().shifts.length, 3);
+  assert.deepEqual(app.errors, []);
+  app.close();
+});
+
+test("this week's hours show how many are left before overtime", () => {
+  const app = open();
+  const t = app.w.PayMath.today();
+  setUp(app);
+  addShift(app, t, "08:00", "18:00");
+  assert.match(app.text(), /This week, since .*: 10 hours · 30 hours until overtime/);
+  app.click("[data-tab=home]");
+  assert.match(app.text(), /10 hours · 30 hours until overtime/);
+  app.close();
+});
+
+test("times follow the 24-hour setting", () => {
+  const app = open();
+  const t = app.w.PayMath.today();
+  setUp(app);
+  addShift(app, t, "09:00", "17:30");
+  assert.match(app.text(), /9:00 AM to 5:30 PM/);
+  app.click("[data-tab=settings]");
+  app.set("f-clockfmt", "24");
+  app.click("[data-tab=shifts]");
+  assert.match(app.text(), /09:00 to 17:30/);
+  assert.equal(app.stored().prefs.clock, "24");
+  app.close();
+});
+
+test("a pay change counts from the day it starts; older shifts keep the old pay", () => {
+  const app = open();
+  const P = app.w.PayMath, t = P.today();
+  setUp(app);
+  addShift(app, P.addDays(t, -3), "09:00", "17:00");
+  addShift(app, t, "09:00", "17:00");
+  app.click("[data-tab=settings]");
+  app.click("[data-act=setup]");
+  app.set("f-rate", "20");
+  app.set("f-ratefrom", P.addDays(t, -1));
+  app.click("[data-act=save-setup]");
+  const s = app.stored();
+  assert.equal(s.settings.rate, 20);
+  const old = s.shifts.find((x) => x.date === P.addDays(t, -3)), now = s.shifts.find((x) => x.date === t);
+  assert.equal(old.rate, 18, "the older shift keeps $18");
+  assert.equal(now.rate, null, "the new shift uses the new pay");
+  app.close();
+});
+
+test("amounts on the Payday screen can be hidden", () => {
+  const app = open();
+  setUp(app);
+  app.set("f-have", "500");
+  app.click("[data-act=save-have]");
+  assert.match(app.text(), /\$500/);
+  app.click("[data-act=toggle-hide]");
+  assert.doesNotMatch(app.text(), /\$500/);
+  assert.match(app.text(), /Show amounts/);
+  assert.equal(app.stored().prefs.hide, true);
+  app.click("[data-act=toggle-hide]");
+  assert.match(app.text(), /\$500/);
+  app.close();
+});

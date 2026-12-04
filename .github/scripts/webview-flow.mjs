@@ -118,6 +118,15 @@ try {
 
     await click('[data-tab="shifts"]');
     await expectText("shift list", "9:00 AM to 5:30 PM", "8 hours");
+    await expectText("this week's hours", "This week", "32 hours until overtime");
+    // Deleting a shift shows Undo instead of an "Are you sure?" box, and Undo puts it back.
+    await click("[data-shift]");
+    await click('[data-act="delete-shift"]');
+    const toastText = await js(`document.getElementById("toast").innerText`);
+    if (!/Shift deleted/.test(toastText)) throw new Error("no Undo message after deleting a shift: " + toastText);
+    await click('[data-act="toast-undo"]');
+    await expectText("shift put back by Undo", "9:00 AM to 5:30 PM");
+    console.log("ok   delete and undo");
     await click("[data-check]");
     await expectText("paycheck screen", "Before taxes", "$169", "Check my paystub with AI");
     await shot("04-paycheck");

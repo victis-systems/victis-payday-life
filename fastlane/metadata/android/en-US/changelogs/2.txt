@@ -1,0 +1,8 @@
+- Fix a wrong clock-in time, or cancel a clock-in made by mistake.
+- Deleting a shift or a bill can be undone.
+- New shifts can take the last shift's times, and a shift can be copied to another day.
+- See this week's hours and how many are left before overtime.
+- A pay raise counts from the day it starts. Older shifts keep the old pay.
+- Times follow your phone, or pick 12-hour or 24-hour.
+- Amounts can be typed with a comma, like 10,50.
+- Hide amounts on the Payday screen.
