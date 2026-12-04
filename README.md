@@ -1,0 +1,13 @@
+# Payday Life
+
+Log your shifts, breaks, overtime and tips. See your next paycheck, and which bills land before it. Will you make rent? Payday Life tells you before payday, not after.
+
+A free Victis Life app for Android, built for F-Droid. No account, no ads, no tracking, and everything except the optional AI paystub check works with no internet.
+
+- **Clock in and out** with breaks, or add a shift by hand, with cash and card tips.
+- **Overtime** after 40 hours a week, or after a set number of hours a day.
+- **Next paycheck** before taxes and about what you'll take home, learned from the checks you mark as paid.
+- **Bills before payday:** add your bills and the money you have, and see whether it covers what's due before the check lands.
+- **AI paystub check (paid, optional):** compares a photo of your paystub with what you logged. See [PRIVACY.md](PRIVACY.md) for exactly what it sends.
+
+Building: [BUILD.md](BUILD.md). License: GPL-3.0.

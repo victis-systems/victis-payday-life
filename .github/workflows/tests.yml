@@ -1,0 +1,35 @@
+# Runs the pay math tests and the app walk-through (the real index.html in jsdom).
+# No browser download, no network, no secrets.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Pay math and app walk-through
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install test tools
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
