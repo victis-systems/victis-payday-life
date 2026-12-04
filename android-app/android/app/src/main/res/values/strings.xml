@@ -6,4 +6,12 @@
     <string name="custom_url_scheme">systems.victis.paydaylife</string>
     <string name="file_saved">Saved</string>
     <string name="file_not_saved">Couldn\'t save the file</string>
+    <string name="reminders_channel">Reminders</string>
+    <string name="reminders_channel_about">Payday, bills due tomorrow, and still on the clock</string>
+    <string name="reminder_public">Reminder</string>
+    <string name="widget_about">Next payday, this week\'s hours and a Clock in button</string>
+    <string name="widget_open_first">Open Payday Life to set up your pay</string>
+    <string name="widget_open_update">Open Payday Life to see your next payday</string>
+    <string name="widget_clock_in">Clock in</string>
+    <string name="widget_clock_out">Clock out</string>
 </resources>

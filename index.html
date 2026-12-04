@@ -125,8 +125,10 @@
 
   // ---- Storage -------------------------------------------------------------------------------------------
   function blank() {
-    return { v: 1, settings: P.defaults(), shifts: [], bills: [], checks: {}, moneyNow: null, moneyNowAt: null, clock: null, ai: { key: null, balance: null }, prefs: { clock: "auto", hide: false } };
+    return { v: 1, settings: P.defaults(), shifts: [], bills: [], checks: {}, moneyNow: null, moneyNowAt: null, clock: null, ai: { key: null, balance: null }, prefs: { clock: "auto", hide: false }, remind: blankRemind() };
   }
+  // Reminders are off until the person turns them on in Settings (Android app only).
+  function blankRemind() { return { on: false, time: "09:00", payday: true, bills: true, clock: true, clockHours: 9 }; }
   function clean(d) {
     var b = blank();
     if (!d || typeof d !== "object") return b;
@@ -138,6 +140,12 @@
     b.moneyNowAt = P.isDate(d.moneyNowAt) ? d.moneyNowAt : null;
     b.clock = d.clock && d.clock.startedAt ? d.clock : null;
     b.prefs = { clock: d.prefs && (d.prefs.clock === "12" || d.prefs.clock === "24") ? d.prefs.clock : "auto", hide: !!(d.prefs && d.prefs.hide) };
+    var r = d.remind && typeof d.remind === "object" ? d.remind : {};
+    b.remind = {
+      on: !!r.on, time: /^\d\d:\d\d$/.test(r.time || "") ? r.time : "09:00",
+      payday: r.payday !== false, bills: r.bills !== false, clock: r.clock !== false,
+      clockHours: [6, 8, 9, 10, 12].indexOf(Number(r.clockHours)) >= 0 ? Number(r.clockHours) : 9,
+    };
     b.ai = d.ai && typeof d.ai === "object" ? { key: d.ai.key || null, balance: typeof d.ai.balance === "number" ? d.ai.balance : null } : { key: null, balance: null };
     return b;
   }
@@ -176,6 +184,7 @@
   function save() {
     try {
       localStorage.setItem(STORE_KEY, JSON.stringify(data));
+      phoneSoon();
       return true;
     } catch (e) {
       toast("Couldn't save. Your phone may be out of space.");
@@ -334,10 +343,15 @@
       '<label for="f-covers">Last day of work that check pays for<span class="hint">Your paystub calls this the end of the pay period</span></label>' +
       '<input type="date" id="f-covers" value="' + esc(s.coversTo || "") + '" />' +
       '<h2>Overtime</h2>' +
+      '<label for="f-otplace">Where do you work?</label><select id="f-otplace" data-change="ot-rule">' + placeOptions(s.otPlace) + "</select>" +
+      '<div id="ot-job"' + (s.otPlace === "custom" ? ' hidden' : "") + '><label for="f-otjob">Kind of job</label><select id="f-otjob" data-change="ot-rule">' +
+      Object.keys(P.OT_JOBS).map(function (k) { return '<option value="' + k + '"' + (s.otJob === k ? " selected" : "") + ">" + esc(P.OT_JOBS[k]) + "</option>"; }).join("") + "</select></div>" +
+      '<div id="ot-custom"' + (s.otPlace === "custom" ? "" : " hidden") + '>' +
       '<div class="two"><div><label for="f-otw">After hours a week</label><input type="number" inputmode="decimal" min="0" id="f-otw" value="' + s.otWeekly + '" /></div>' +
       '<div><label for="f-otm">Pays this many times</label><input type="number" inputmode="decimal" step="0.1" min="1" id="f-otm" value="' + s.otMult + '" /></div></div>' +
-      '<label for="f-otd">Also after hours in one day<span class="hint">Leave at 0 unless your state pays daily overtime (California pays after 8)</span></label>' +
-      '<input type="number" inputmode="decimal" min="0" id="f-otd" value="' + s.otDaily + '" />' +
+      '<div class="two"><div><label for="f-otd">Or after hours in a day<span class="hint">0 = no daily overtime</span></label><input type="number" inputmode="decimal" min="0" id="f-otd" value="' + s.otDaily + '" /></div>' +
+      '<div><label for="f-otdd">Double pay after hours in a day<span class="hint">0 = none</span></label><input type="number" inputmode="decimal" min="0" id="f-otdd" value="' + s.otDouble + '" /></div></div></div>' +
+      '<div class="card" id="ot-summary" style="margin-top:10px">' + otSummary(s.otPlace, s.otJob, s.rate) + "</div>" +
       '<label for="f-week">My workweek starts on</label><select id="f-week">' + days + "</select>" +
       '<h2>Tips and taxes</h2>' +
       '<label class="check"><input type="checkbox" id="f-cardtips"' + (s.cardTipsOnCheck ? " checked" : "") + " /> Card tips come on my paycheck</label>" +
@@ -348,10 +362,25 @@
       '<input type="number" inputmode="decimal" min="0" id="f-usual" value="' + (s.usualHours == null ? "" : s.usualHours) + '" />' +
       '<div style="margin-top:20px"><button class="btn primary huge" data-act="save-setup">Save</button></div>';
   }
+  // Where they work, for the overtime rule: most states follow the federal 40-hour rule.
+  function placeOptions(cur) {
+    var codes = Object.keys(P.PLACES).sort(function (a, b) { return P.PLACES[a] < P.PLACES[b] ? -1 : 1; });
+    var opt = function (v, t) { return '<option value="' + v + '"' + (cur === v ? " selected" : "") + ">" + esc(t) + "</option>"; };
+    return opt("US", "Not sure, or a state not listed (federal rules)") + codes.map(function (c) { return opt(c, P.PLACES[c]); }).join("") +
+      opt("OTHER", "Outside the US") + opt("custom", "Set my own overtime rules");
+  }
+  function otSummary(place, job, rate) {
+    if (place === "custom") return '<p class="small" style="margin:0">Payday Life uses the numbers you type above.</p>';
+    var r = P.otRule(place, job, rate, today());
+    return '<p class="small" style="margin-top:0"><b>' + esc(P.ruleText(r)) + "</b></p>" +
+      r.notes.map(function (n) { return '<p class="small soft">' + esc(n) + "</p>"; }).join("") +
+      '<p class="faint" style="margin-bottom:0">These are general rules, not legal advice, and some jobs have their own. Your paystub, your employer or your state\'s labor office has the final word. If yours is different, pick Set my own overtime rules.</p>';
+  }
   function saveSetup() {
     var s = P.normalize({
       rate: num(val("f-rate")), schedule: val("f-sched"), payday: val("f-payday"), coversTo: val("f-covers"),
-      otWeekly: val("f-otw"), otMult: val("f-otm"), otDaily: val("f-otd"), weekStart: val("f-week"),
+      otWeekly: val("f-otw"), otMult: val("f-otm"), otDaily: val("f-otd"), otDouble: val("f-otdd"),
+      otPlace: val("f-otplace") || "US", otJob: val("f-otjob") || "most", weekStart: val("f-week"),
       cardTipsOnCheck: checked("f-cardtips"), withholdPct: val("f-wh"), withholdAuto: checked("f-whauto"),
       usualHours: val("f-usual") === "" ? null : val("f-usual"),
     });
@@ -418,23 +447,26 @@
       '<button class="btn primary" data-act="clock-out">Clock out</button></div>' +
       '<div class="row"><button class="link small" data-act="clock-fix">Wrong start time? Change it</button></div></div>';
   }
-  // Hours this workweek, the running clock included, and how many are left before weekly overtime.
-  function weekHours() {
-    var s = settings(), t = today(), wk = P.workweekStart(s, t), mins = 0;
-    data.shifts.forEach(function (sh) { if (sh.date >= wk && sh.date <= t) mins += P.shiftMinutes(sh); });
+  // Hours worked in the stretch that counts toward overtime (the workweek, or two weeks on an 8 and 80
+  // schedule), the running clock included when asked, and how many are left before overtime.
+  function otStretch(withClock) {
+    var s = settings(), t = today(), r = P.ruleAt(s, t);
+    var two = r.fortnight > 0, start = two ? P.fortnightStart(s, t) : P.workweekStart(s, t), limit = two ? r.fortnight : r.weekly;
+    var mins = 0;
+    data.shifts.forEach(function (sh) { if (sh.date >= start && sh.date <= t) mins += P.shiftMinutes(sh); });
     var c = data.clock;
-    if (c && c.date >= wk) {
+    if (withClock && c && c.date >= start) {
       var now = Date.now();
       mins += Math.max(0, (now - c.startedAt - (c.breakMin || 0) * 60000 - (c.breakStartedAt ? now - c.breakStartedAt : 0)) / 60000);
     }
-    return { hours: mins / 60, start: wk };
+    var h = mins / 60;
+    return { hours: h, start: start, two: two, left: limit > 0 ? limit - h : null };
   }
   function weekLine() {
-    var s = settings(), w = weekHours();
+    var w = otStretch(true);
     if (!w.hours && !data.clock) return "";
-    var left = s.otWeekly > 0 ? s.otWeekly - w.hours : null;
-    var tail = left == null ? "" : left > 0 ? " · " + hrs(left) + " until overtime" : ' · <b class="good-t">' + hrs(-left) + " overtime</b>";
-    return '<p class="small soft week" id="week-line">This week, since ' + esc(fmtDate(w.start)) + ": <b>" + esc(hrs(w.hours)) + "</b>" + tail + "</p>";
+    var tail = w.left == null ? "" : w.left > 0 ? " · " + hrs(w.left) + " until overtime" : ' · <b class="good-t">' + hrs(-w.left) + " overtime</b>";
+    return '<p class="small soft week" id="week-line">' + (w.two ? "These two weeks" : "This week") + ", since " + esc(fmtDate(w.start)) + ": <b>" + esc(hrs(w.hours)) + "</b>" + tail + "</p>";
   }
   function clockText() {
     var c = data.clock;
@@ -732,13 +764,13 @@
     html += '<div class="card"><ul class="list">' +
       li(c.shifts + (c.shifts === 1 ? " shift" : " shifts"), hrs(c.hours)) +
       li("Regular pay", hrs(c.reg) + " · " + M(c.wages - otWages(c, s))) +
-      (c.ot ? li("Overtime", hrs(c.ot) + " · " + M(otWages(c, s))) : "") +
+      (c.ot ? li("Overtime" + (c.dt ? ' <span class="faint">(' + esc(hrs(c.dt)) + " at double pay)</span>" : ""), hrs(c.ot) + " · " + M(otWages(c, s))) : "") +
       (c.extra ? li("Extra pay", M(c.extra)) : "") +
       (c.cardTips ? li("Card tips" + (s.cardTipsOnCheck ? "" : " (not on the check)"), M(c.cardTips)) : "") +
       li("<b>Before taxes</b>", "<b>" + M(c.gross) + "</b>") +
       li("Take-home, about", M(P.takeHome(c.gross, wh.pct)) + ' <span class="faint">(' + wh.pct + "% out)</span>") +
       (c.cashTips ? li("Cash tips (in your pocket, not on the check)", M(c.cashTips)) : "") +
-      "</ul>" +
+      "</ul>" + '<p class="faint">' + esc(s.otPlace === "custom" ? "Your overtime rule: " : "Overtime rule used: ") + esc(P.ruleText(P.ruleAt(s, c.end))) + "</p>" +
       (c.expectedMore ? '<p class="faint" style="margin-bottom:0">The pay period isn\'t over. Your usual hours for the rest of it add about ' + M(c.expectedMore) + " before taxes.</p>" : "") +
       "</div>";
     // What actually came.
@@ -763,7 +795,8 @@
     // Overtime pay at each shift's own rate isn't kept per period, so work it out from the shifts.
     var pays = P.shiftPay(data.shifts, s), t = 0;
     data.shifts.forEach(function (sh) {
-      if (sh.date >= c.start && sh.date <= c.end && pays[sh.id]) t += pays[sh.id].ot * pays[sh.id].rate * s.otMult;
+      var x = pays[sh.id];
+      if (sh.date >= c.start && sh.date <= c.end && x) t += x.wages - x.reg * x.rate;
     });
     return t;
   }
@@ -881,8 +914,8 @@
       image: { mediaType: "image/jpeg", data: stub.b64 },
       period: { start: p.start, end: p.end, payday: p.payday },
       logged: {
-        hours: P.round2(c.hours), regularHours: P.round2(c.reg), overtimeHours: P.round2(c.ot), hourlyRate: s.rate, overtimeRate: P.round2(s.rate * s.otMult),
-        overtimeRule: { weekly: s.otWeekly, daily: s.otDaily }, extraPay: P.round2(c.extra), cardTips: P.round2(c.cardTips), cardTipsOnCheck: s.cardTipsOnCheck,
+        hours: P.round2(c.hours), regularHours: P.round2(c.reg), overtimeHours: P.round2(c.ot), hourlyRate: s.rate, overtimeRate: P.round2(s.rate * P.ruleAt(s, c.end).mult),
+        overtimeRule: { weekly: P.ruleAt(s, c.end).weekly, daily: P.ruleAt(s, c.end).daily }, extraPay: P.round2(c.extra), cardTips: P.round2(c.cardTips), cardTipsOnCheck: s.cardTipsOnCheck,
         gross: P.round2(c.gross), shifts: shifts,
       },
       received: c.received,
@@ -929,6 +962,7 @@
       }).join("") + "</select>" +
       '<label class="check"><input type="checkbox" id="f-hide" data-change="hide"' + (data.prefs.hide ? " checked" : "") + " /> Hide amounts on the Payday screen</label>" +
       '<p class="faint" style="margin-bottom:0">Amounts can be typed with a dot or a comma, like 10.50 or 10,50.</p></div>';
+    html += remindCard();
     html += '<h2>Backup</h2><div class="card"><p class="small" style="margin-top:0">Your shifts, bills and paychecks live only on this phone. Save a backup now and then, and keep it somewhere safe.</p>' +
       '<div class="row"><button class="btn" data-act="export">Save a backup</button><button class="btn ghost" data-act="import">Restore from a backup</button></div>' +
       '<div class="row" style="margin-top:8px"><button class="btn ghost" data-act="export-csv">Save my shifts as a spreadsheet (CSV)</button></div>' +
@@ -1037,6 +1071,125 @@
     reader.readAsText(file);
   }
 
+  // ---- Home-screen widget and reminders (Android app only) ---------------------------------------------
+  // The page works out what the widget shows and when each reminder goes off, and hands that to the
+  // app's own Android code (PaydayPlugin.java), which draws the widget and posts the reminders even
+  // when Payday Life is closed. Nothing here goes online. In a plain browser these do nothing.
+  function inApp() {
+    var c = window.Capacitor;
+    return !!(c && c.nativePromise && c.isNativePlatform && c.isNativePlatform());
+  }
+  function phone(method, args) {
+    if (!inApp()) return Promise.resolve(null);
+    try { return window.Capacitor.nativePromise("VictisPayday", method, args || {}).catch(function () { return null; }); }
+    catch (e) { return Promise.resolve(null); }
+  }
+  function atTime(dateStr, time) {
+    var d = P.parse(dateStr), hm = String(time || "09:00").split(":");
+    d.setHours(Number(hm[0]) || 0, Number(hm[1]) || 0, 0, 0);
+    return d.getTime();
+  }
+  function plain(n) { return data.prefs.hide ? "" : M(n); }
+  function phoneSummary(nowMs) {
+    var now = nowMs || Date.now(), t = today(), s = settings();
+    var w = { setUp: setUp(), payday: "", paydayDate: "", amount: "", week: "", clock: "", clockedIn: !!data.clock };
+    var reminders = [];
+    if (setUp()) {
+      var line = P.moneyLine(s, data, t, 42), nx = line.next;
+      if (nx) {
+        w.payday = fmtDate(nx.date, true);
+        w.paydayDate = nx.date;
+        w.amount = data.prefs.hide ? "$\u2022\u2022\u2022" : (nx.estimate ? "About " : "") + M(nx.amount);
+      }
+      var st = otStretch(false), left = st.left;
+      w.week = (st.two ? "These two weeks: " : "This week: ") + hrs(st.hours) + " logged" + (left == null ? "" : left > 0 ? " \u00b7 " + hrs(left) + " until overtime" : " \u00b7 " + hrs(-left) + " overtime");
+      if (data.clock) w.clock = "On the clock since " + fmtTime(data.clock.start) + (data.clock.date !== t ? " (" + fmtDate(data.clock.date) + ")" : "");
+      var r = data.remind;
+      if (r.on) {
+        line.events.forEach(function (e) {
+          if (e.kind === "pay" && r.payday) {
+            reminders.push({
+              id: "pay-" + e.date, at: atTime(e.date, r.time), action: "home", title: "Payday today",
+              text: data.prefs.hide ? "Open Payday Life to see this paycheck." : (e.estimate ? "About " : "") + M(e.amount) + " from the hours you logged.",
+            });
+          } else if (e.kind === "bill" && r.bills && !e.late) {
+            var amt = plain(-e.amount);
+            reminders.push({
+              id: "bill-" + e.id + "-" + e.due, at: atTime(P.addDays(e.due, -1), r.time), action: "bills",
+              title: e.name + " is due tomorrow", text: (amt ? amt + ". " : "") + "Tap to see your bills.",
+            });
+          }
+        });
+        if (r.clock && data.clock && r.clockHours > 0) {
+          reminders.push({
+            id: "clock-" + data.clock.startedAt, at: data.clock.startedAt + r.clockHours * 3600000, action: "clock-out",
+            title: "Still on the clock?", text: "You clocked in at " + fmtTime(data.clock.start) + ". Tap to clock out.",
+          });
+        }
+        reminders = reminders.filter(function (x) { return x.at > now; }).sort(function (a, b) { return a.at - b.at; }).slice(0, 60);
+      }
+    }
+    return { widget: w, reminders: reminders, remindersOn: !!data.remind.on };
+  }
+  var phoneTimer = null;
+  function phoneSoon() {
+    if (!inApp()) return;
+    clearTimeout(phoneTimer);
+    phoneTimer = setTimeout(phoneSync, 300);
+  }
+  function phoneSync() {
+    if (!inApp()) return;
+    var sum;
+    try { sum = phoneSummary(); } catch (e) { return; }
+    phone("update", sum);
+  }
+  function takePhoneAction() {
+    phone("takeAction").then(function (res) {
+      var act = res && res.action;
+      if (!act || !setUp()) return;
+      if (act === "clock-in") {
+        if (!data.clock) { tab = "home"; view = null; stack = []; clockIn(); }
+        else { setTab("home"); toast("You're already on the clock"); }
+      } else if (act === "clock-out") {
+        tab = "home"; view = null; stack = [];
+        if (data.clock) clockOut(); else { render(); toast("You're not on the clock"); }
+      } else if (act === "bills") setTab("bills");
+      else if (act === "home") setTab("home");
+    });
+  }
+  function setReminders(on) {
+    if (!on) { data.remind.on = false; save(); render(); toast("Reminders off"); return; }
+    phone("allowNotifications").then(function (res) {
+      if (res && res.granted) {
+        data.remind.on = true; save(); render(); toast("Reminders on");
+      } else {
+        data.remind.on = false; save(); render();
+        toast("Reminders need notifications allowed for Payday Life in your phone's settings.");
+      }
+    });
+  }
+  function remindCard() {
+    var r = data.remind;
+    var html = '<h2>Reminders and widget</h2><div class="card">';
+    if (!inApp()) {
+      return html + '<p class="small soft" style="margin:0">Reminders and the home-screen widget are in the Payday Life Android app.</p></div>';
+    }
+    html += '<label class="check" style="margin-top:0"><input type="checkbox" id="f-remind" data-change="remind-on"' + (r.on ? " checked" : "") + " /> Remind me</label>";
+    if (r.on) {
+      html += '<label class="check"><input type="checkbox" id="f-rpay" data-change="remind"' + (r.payday ? " checked" : "") + " /> On payday</label>" +
+        '<label class="check"><input type="checkbox" id="f-rbills" data-change="remind"' + (r.bills ? " checked" : "") + " /> The day before a bill is due</label>" +
+        '<label for="f-rtime">At</label><input type="time" id="f-rtime" data-change="remind" value="' + esc(r.time) + '" />' +
+        '<label class="check"><input type="checkbox" id="f-rclock" data-change="remind"' + (r.clock ? " checked" : "") + " /> If I'm still on the clock after</label>" +
+        '<select id="f-rhours" data-change="remind">' + [6, 8, 9, 10, 12].map(function (h) {
+          return '<option value="' + h + '"' + (r.clockHours === h ? " selected" : "") + ">" + h + " hours</option>";
+        }).join("") + "</select>" +
+        '<p class="faint">Reminders come from this phone, even with no internet. On the lock screen they only say "Payday Life".</p>' +
+        '<div class="row"><button class="link small" data-act="notify-settings">Notification settings</button></div>';
+    }
+    html += '<p class="faint" style="margin-bottom:0">Home-screen widget: touch and hold an empty spot on your home screen, tap Widgets, then pick Payday Life. It shows your next payday, this week\'s hours, and a Clock in button.</p>';
+    return html + "</div>";
+  }
+
   // ---- Events --------------------------------------------------------------------------------------------
   document.addEventListener("click", function (ev) {
     var el = ev.target.closest("[data-tab],[data-act],[data-check],[data-shift],[data-bill],[data-paid],[data-unpaid]");
@@ -1087,6 +1240,7 @@
         break;
       }
       case "toast-undo": runUndo(); break;
+      case "notify-settings": phone("openNotificationSettings"); break;
       case "toggle-hide": data.prefs.hide = !data.prefs.hide; save(); render(); break;
       case "fill-last": {
         var ls = lastShift();
@@ -1175,6 +1329,23 @@
     }
     if (el.dataset && el.dataset.change === "clock-format") { data.prefs.clock = el.value; save(); render(); toast("Times now look like " + fmtTime("17:30")); return; }
     if (el.dataset && el.dataset.change === "hide") { data.prefs.hide = el.checked; save(); return; }
+    if (el.dataset && el.dataset.change === "ot-rule") {
+      var pl = val("f-otplace"), cu = document.getElementById("ot-custom"), jb = document.getElementById("ot-job");
+      if (cu) cu.hidden = pl !== "custom";
+      if (jb) jb.hidden = pl === "custom";
+      var sm = document.getElementById("ot-summary");
+      if (sm) sm.innerHTML = otSummary(pl, val("f-otjob") || "most", num(val("f-rate")));
+      return;
+    }
+    if (el.dataset && el.dataset.change === "remind-on") { setReminders(el.checked); return; }
+    if (el.dataset && el.dataset.change === "remind") {
+      var rm = data.remind;
+      rm.payday = checked("f-rpay"); rm.bills = checked("f-rbills"); rm.clock = checked("f-rclock");
+      rm.clockHours = Number(val("f-rhours")) || 9;
+      if (/^\d\d:\d\d$/.test(val("f-rtime"))) rm.time = val("f-rtime");
+      save();
+      return;
+    }
     if (el.dataset && el.dataset.change === "bill-repeat") {
       var w = document.getElementById("bill-when");
       if (w) w.innerHTML = billWhen(el.value, { day: Number(val("f-bday")) || P.parse(today()).getDate(), date: val("f-bdate") || today() });
@@ -1189,11 +1360,20 @@
   }, 20000);
   // A new day changes "today" everywhere, so draw again when the app comes back to the front.
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "visible" && !view) render();
+    if (document.visibilityState === "visible") {
+      if (!view) render();
+      takePhoneAction();
+    } else {
+      phoneSync();
+    }
   });
+  // The widget's button and a reminder's tap open the app with an action to do.
+  window.__paydayAction = takePhoneAction;
 
-  window.PaydayLife = { data: function () { return data; } }; // for the tests
+  window.PaydayLife = { data: function () { return data; }, phoneSummary: phoneSummary, sync: phoneSync }; // for the tests
   render();
+  phoneSync();
+  takePhoneAction();
 })();
 </script>
 </body>

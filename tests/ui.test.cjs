@@ -10,11 +10,14 @@ const { JSDOM } = require("jsdom");
 
 const root = path.resolve(__dirname, "..");
 
-function open(seed) {
+function open(seed, opts) {
+  opts = opts || {};
   let html = fs.readFileSync(path.join(root, "index.html"), "utf8");
   const pay = fs.readFileSync(path.join(root, "pay.js"), "utf8");
   html = html.replace('<script src="pay.js"></script>', () => "<script>" + pay + "</script>");
   const errors = [];
+  const native = [];
+  native.pending = opts.action || null;
   const sent = [];
   const downloads = [];
   const dom = new JSDOM(html, {
@@ -29,12 +32,24 @@ function open(seed) {
       w.URL.createObjectURL = (blob) => { downloads.push(blob); return "blob:x"; };
       w.URL.revokeObjectURL = () => {};
       w.addEventListener("error", (e) => errors.push(e.message));
+      if (opts.native) {
+        // A stand-in for the Android app's own code (PaydayPlugin.java).
+        w.Capacitor = {
+          isNativePlatform: () => true,
+          nativePromise: (plugin, method, args) => {
+            native.push({ plugin, method, args });
+            if (method === "allowNotifications") return Promise.resolve({ granted: opts.allow !== false });
+            if (method === "takeAction") { const a = native.pending; native.pending = null; return Promise.resolve(a ? { action: a } : {}); }
+            return Promise.resolve();
+          },
+        };
+      }
     },
   });
   const w = dom.window, d = w.document;
   open.all.push(w);
   const api = {
-    w, d, errors, sent, downloads,
+    w, d, errors, sent, downloads, native,
     click(sel) { const el = d.querySelector(sel); assert.ok(el, "missing " + sel); el.click(); },
     set(id, v) { const el = d.getElementById(id); assert.ok(el, "missing #" + id); if (el.type === "checkbox") el.checked = v; else el.value = v; el.dispatchEvent(new w.Event("change", { bubbles: true })); },
     text() { return d.getElementById("app").textContent.replace(/\s+/g, " "); },
@@ -395,5 +410,122 @@ test("amounts on the Payday screen can be hidden", () => {
   assert.equal(app.stored().prefs.hide, true);
   app.click("[data-act=toggle-hide]");
   assert.match(app.text(), /\$500/);
+  app.close();
+});
+
+const tick = () => new Promise((r) => setTimeout(r, 400));
+
+test("overtime follows where you work, and you can set your own", () => {
+  const app = open();
+  const P = app.w.PayMath, t = P.today();
+  app.click("[data-act=setup]");
+  app.set("f-rate", "20");
+  app.set("f-sched", "biweekly");
+  app.set("f-payday", P.addDays(t, 6));
+  app.set("f-covers", P.addDays(t, 1));
+  app.set("f-otplace", "CA");
+  assert.match(app.d.getElementById("ot-summary").textContent, /8 hours a day or 40 a week/);
+  assert.match(app.d.getElementById("ot-summary").textContent, /not legal advice/);
+  assert.equal(app.d.getElementById("ot-custom").hidden, true);
+  app.click("[data-act=save-setup]");
+  assert.equal(app.stored().settings.otPlace, "CA");
+  addShift(app, t, "06:00", "20:00");
+  app.click("[data-tab=shifts]");
+  assert.match(app.text(), /6 hours overtime/);
+  app.click("[data-check]");
+  assert.match(app.text(), /2 hours at double pay/);
+  assert.match(app.text(), /Overtime rule used: Overtime after 8 hours a day/);
+
+  app.click("[data-tab=settings]");
+  app.click("[data-act=setup]");
+  app.set("f-otplace", "custom");
+  assert.equal(app.d.getElementById("ot-custom").hidden, false);
+  app.set("f-otw", "45");
+  app.set("f-otd", "0");
+  app.click("[data-act=save-setup]");
+  const s = app.stored().settings;
+  assert.equal(s.otPlace, "custom");
+  assert.equal(s.otWeekly, 45);
+  app.click("[data-tab=shifts]");
+  assert.doesNotMatch(app.text(), /overtime\)/, "no daily overtime with their own rule");
+  assert.deepEqual(app.errors, []);
+  app.close();
+});
+
+test("in a browser, reminders and the widget are only described", () => {
+  const app = open();
+  setUp(app);
+  app.click("[data-tab=settings]");
+  assert.match(app.text(), /Reminders and the home-screen widget are in the Payday Life Android app/);
+  assert.equal(app.d.getElementById("f-remind"), null);
+  app.close();
+});
+
+test("in the app, reminders ask for notifications, then go to the phone with the widget", async () => {
+  const app = open(null, { native: true });
+  const P = app.w.PayMath, t = P.today();
+  setUp(app);
+  app.click("[data-tab=bills]");
+  app.click("[data-act=add-bill]");
+  app.set("f-bname", "Rent");
+  app.set("f-bamt", "900");
+  app.set("f-brep", "monthly");
+  app.set("f-bday", String(P.parse(P.addDays(t, 3)).getDate()));
+  app.click("[data-act=save-bill]");
+  app.click("[data-tab=settings]");
+  app.set("f-remind", true);
+  await tick();
+  assert.ok(app.native.some((c) => c.method === "allowNotifications"));
+  assert.equal(app.stored().remind.on, true);
+  assert.match(app.text(), /The day before a bill is due/);
+  await tick();
+  const last = app.native.filter((c) => c.method === "update").pop();
+  assert.ok(last, "the widget and reminders went to the phone");
+  assert.match(last.args.widget.payday, /\w/);
+  assert.match(last.args.widget.amount, /\$/);
+  assert.match(last.args.widget.week, /This week/);
+  const rent = last.args.reminders.find((r) => /Rent is due tomorrow/.test(r.title));
+  assert.ok(rent, "a reminder the day before rent");
+  assert.match(rent.text, /\$900/);
+  assert.ok(last.args.reminders.some((r) => r.title === "Payday today"));
+  // Hidden amounts stay hidden on the widget and in reminders too.
+  app.click("[data-tab=home]");
+  app.click("[data-act=toggle-hide]");
+  await tick();
+  const hid = app.native.filter((c) => c.method === "update").pop();
+  assert.doesNotMatch(hid.args.widget.amount + JSON.stringify(hid.args.reminders), /\$\d/);
+  app.close();
+});
+
+test("reminders stay off when notifications aren't allowed", async () => {
+  const app = open(null, { native: true, allow: false });
+  setUp(app);
+  app.click("[data-tab=settings]");
+  app.set("f-remind", true);
+  await tick();
+  assert.equal(app.stored().remind.on, false);
+  assert.equal(app.d.getElementById("f-remind").checked, false);
+  app.close();
+});
+
+test("the widget's Clock in button clocks in, and a still-on-the-clock reminder is set", async () => {
+  const seed = (() => { const a = open(); setUp(a); const d = a.stored(); a.close(); return d; })();
+  seed.remind = { on: true, time: "09:00", payday: true, bills: true, clock: true, clockHours: 9 };
+  const app = open(seed, { native: true, action: "clock-in" });
+  await tick();
+  assert.ok(app.stored().clock, "clocked in from the widget");
+  assert.match(app.text(), /On the clock since/);
+  await tick();
+  const last = app.native.filter((c) => c.method === "update").pop();
+  assert.equal(last.args.widget.clockedIn, true);
+  const nudge = last.args.reminders.find((r) => r.title === "Still on the clock?");
+  assert.ok(nudge);
+  assert.equal(nudge.action, "clock-out");
+  assert.ok(Math.abs(nudge.at - (app.stored().clock.startedAt + 9 * 3600000)) < 5);
+  // Tapping that reminder opens the clock-out screen.
+  app.native.pending = "clock-out";
+  app.w.__paydayAction();
+  await tick();
+  assert.match(app.text(), /Clocked out/);
   app.close();
 });

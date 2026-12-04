@@ -5,4 +5,9 @@
     <color name="colorPrimary">#0F5C47</color>
     <color name="colorPrimaryDark">#0E1412</color>
     <color name="colorAccent">#5FD0A6</color>
+    <!-- Home-screen widget. -->
+    <color name="widget_bg">#F01A2420</color>
+    <color name="widget_text">#ECF3EF</color>
+    <color name="widget_soft">#A9B8B1</color>
+    <color name="widget_good">#5FD0A6</color>
 </resources>

@@ -7,7 +7,7 @@ The Android app lives in `android-app/`. It wraps the web app (`index.html` and 
 | App ID (package name) | `systems.victis.paydaylife` (permanent once the app is published) |
 | Target and compile SDK | Android 16 (API 36) |
 | Minimum Android version | 7.0 (API 24) |
-| Permissions | Internet only, used by the paid AI paystub check and nothing else |
+| Permissions | Internet (only the paid AI paystub check), notifications (only the reminders the person turns on; Android asks first), start at boot (only to set those reminders again after a restart). No exact alarms, wake locks or background service. |
 
 ## What you need
 
@@ -31,7 +31,7 @@ The APK is at `android-app/android/app/build/outputs/apk/debug/app-debug.apk`. I
 
 Run `npm run sync` again whenever `index.html` or `pay.js` changes, so the app gets the new version.
 
-GitHub also checks every pull request (the "Android debug build" check). It builds a debug APK and an unsigned release bundle, checks the app asks only for the permissions in `android-app/allowed-permissions.txt` (internet, allowed only because of the `.github/fdroid/ai-blocks` marker), then opens the APK on a silent emulator. With the emulator's Wi-Fi and data switched off, it walks through setup, clocking in and out, a shift with tips, a bill, the verdict on the Payday screen and a paycheck inside the real WebView, and checks that Back closes a screen first and then sends the app to the background. Screenshots and the log are attached to that run under Artifacts.
+GitHub also checks every pull request (the "Android debug build" check). It builds a debug APK and an unsigned release bundle, checks the app asks only for the permissions in `android-app/allowed-permissions.txt` (internet, allowed only because of the `.github/fdroid/ai-blocks` marker, notifications and start at boot for reminders), then opens the APK on a silent emulator. With the emulator's Wi-Fi and data switched off, it walks through setup, clocking in and out, a shift with tips, a bill, the verdict on the Payday screen and a paycheck inside the real WebView, and checks that Back closes a screen first and then sends the app to the background. Then it turns reminders on, checks a reminder is posted by the app's own alarm, that the home-screen widget is offered and has its data, and that the widget's Clock in button clocks in. Screenshots and the log are attached to that run under Artifacts.
 
 ## Tests
 

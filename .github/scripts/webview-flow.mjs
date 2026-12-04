@@ -1,5 +1,5 @@
 // Drives Payday Life inside the emulator's real WebView over the Chrome DevTools socket.
-//   node webview-flow.mjs <port> <out folder> [open-bill | expect-bills-tab]
+//   node webview-flow.mjs <port> <out folder> [open-bill | expect-bills-tab | reminders | restore-sync | expect-clocked-in]
 // The smoke test forwards the app's DevTools socket to <port> first (debug builds only).
 // With no step named, it clears the app's storage and walks through setup, clocking in and out,
 // a shift with tips, the money you have, a bill, the home verdict and one paycheck, checking the
@@ -68,6 +68,29 @@ try {
     await expectText("Back went to the Bills tab", "Bills", "Rent");
     const formGone = await js(`!document.getElementById("f-bname")`);
     if (!formGone) throw new Error("the bill form is still open after Back");
+  } else if (step === "reminders") {
+    // Turn reminders on in Settings (the smoke test granted notifications first), then hand the
+    // app's Android code one test reminder a few seconds away, so the smoke test can see it posted.
+    await click('[data-tab="settings"]');
+    await js(`(function(){var el=document.getElementById("f-remind"); if(!el) throw new Error("no Remind me switch: the reminders card only shows in the app"); el.checked=true; el.dispatchEvent(new Event("change",{bubbles:true})); return true;})()`);
+    await expectText("reminders on", "On payday", "The day before a bill is due", "Home-screen widget");
+    await shot("05-reminders");
+    const on = await js(`JSON.parse(localStorage.getItem("paydaylife.v1")).remind.on`);
+    if (on !== true) throw new Error("reminders didn't turn on");
+    await sleep(1000);
+    await js(`Capacitor.nativePromise("VictisPayday", "update", { widget: PaydayLife.phoneSummary().widget, reminders: [{ id: "ci-test", at: Date.now() + 4000, title: "Payday Life test reminder", text: "From the emulator check", action: "bills" }] }).then(function(){ return true; })`);
+    console.log("ok   reminders on, test reminder handed to the phone");
+  } else if (step === "restore-sync") {
+    await js(`PaydayLife.sync(); true`);
+    await sleep(1500);
+    const n = await js(`PaydayLife.phoneSummary().reminders.length`);
+    if (!(n > 0)) throw new Error("no real reminders to set");
+    console.log(`ok   ${n} real reminders handed back to the phone`);
+  } else if (step === "expect-clocked-in") {
+    await expectText("clocked in from the widget's button", "On the clock since");
+    const clock = await js(`JSON.parse(localStorage.getItem("paydaylife.v1")).clock`);
+    if (!clock) throw new Error("the widget's Clock in didn't clock in");
+    await shot("06-widget-clock-in");
   } else {
     await js(`localStorage.clear(); location.reload(); true`);
     await sleep(2500);
