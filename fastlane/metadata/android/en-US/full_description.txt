@@ -6,10 +6,12 @@ WHAT YOU DO IN IT
 
 • Clock in and out with one tap, and take breaks. Or add a shift by hand.
 • Write down cash tips and card tips for each shift.
-• Overtime is worked out for you: after 40 hours a week, or after a set number of hours a day where your state pays daily overtime.
+• Overtime is worked out for you from your state and kind of job: 40 hours a week, 8 hours a day and double time in California, the 8 and 80 schedule in hospitals, farm work rules, or rules you set yourself. These are general rules, not legal advice.
 • See your next paycheck before taxes and about what you'll take home. When the pay period isn't over yet, it adds your usual hours.
 • Add rent, your phone, the car payment and any bill with a due date. Payday Life shows which ones come before payday and whether the money you have covers them.
 • Type in what actually came on each check, and it learns how much is taken out.
+• A home-screen widget shows your next payday, this week's hours and a Clock in button.
+• Optional reminders on payday, the day before a bill is due, and if you forget to clock out. They come from your phone, with no internet.
 • Save a backup file, or save your shifts as a spreadsheet.
 
 NO TRACKING
@@ -29,7 +31,7 @@ F-Droid lists this as a Non-Free Network Service. Everything else in Payday Life
 
 WHAT MAKES IT DIFFERENT
 
-Based on a search of F-Droid's public library on 12/4/2026, we found no other app that puts your pay and your bills together. Time trackers like Working Time Account and Track Work Time stop at hours, and subscription trackers like Subz track what you pay, not when you get paid. Payday Life joins shifts, tips and overtime with your bill due dates, so you can see before payday whether the money will be there. It uses no Google services, has no account and no tracking, and runs nothing in the background, so it doesn't drain your battery when it's closed.
+Based on a search of F-Droid's public library on 12/4/2026, we found no other app that puts your pay and your bills together. Time trackers like Working Time Account and Track Work Time stop at hours, and subscription trackers like Subz track what you pay, not when you get paid. Payday Life joins shifts, tips and overtime with your bill due dates, so you can see before payday whether the money will be there. It uses no Google services, has no account and no tracking, and runs nothing in the background. Reminders, if you turn them on, use one alarm for the next one, so it doesn't drain your battery.
 
 FREE
 

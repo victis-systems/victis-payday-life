@@ -34,6 +34,8 @@ dismiss_anr() {
 }
 
 adb install -r "$APK" || fail "install failed"
+# Allow notifications up front, as the person would when they turn reminders on.
+adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
 adb logcat -c
 adb shell am start -W -n "$PKG/.MainActivity" || fail "could not start the app"
 
@@ -77,4 +79,31 @@ node .github/scripts/webview-flow.mjs 9333 "$OUT" expect-bills-tab || fail "Back
 adb shell input keyevent KEYCODE_BACK
 sleep 3
 adb shell pidof "$PKG" >/dev/null || fail "Back closed the app instead of sending it to the background"
+# Reminders and the home-screen widget (the app's own Android code).
+adb shell am start -n "$PKG/.MainActivity" >/dev/null 2>&1
+sleep 3
+node .github/scripts/webview-flow.mjs 9333 "$OUT" reminders || fail "couldn't turn reminders on"
+posted=0
+for i in $(seq 1 12); do
+  sleep 3
+  adb shell dumpsys notification --noredact > "$OUT/notifications.txt" 2>/dev/null || true
+  if grep -q "Payday Life test reminder" "$OUT/notifications.txt"; then posted=1; break; fi
+done
+[ "$posted" = 1 ] || fail "the test reminder wasn't posted"
+echo "ok   a reminder was posted with the app in the background of its own alarm"
+adb shell run-as "$PKG" cat shared_prefs/payday_phone.xml > "$OUT/phone-prefs.xml" 2>/dev/null || true
+grep -q "paydayDate" "$OUT/phone-prefs.xml" || fail "the widget's data wasn't saved on the phone"
+adb shell dumpsys appwidget > "$OUT/appwidget.txt" 2>/dev/null || true
+grep -q "PaydayWidget" "$OUT/appwidget.txt" || fail "the home-screen widget isn't offered to the home screen"
+echo "ok   the widget is offered and has its data"
+node .github/scripts/webview-flow.mjs 9333 "$OUT" restore-sync || fail "couldn't set the real reminders again"
+sleep 2
+adb shell dumpsys alarm > "$OUT/alarms.txt" 2>/dev/null || true
+grep -q "$PKG" "$OUT/alarms.txt" || fail "no alarm is set for the next reminder"
+echo "ok   the next reminder's alarm is set"
+# The widget's Clock in button opens the app with an action.
+adb shell am start -n "$PKG/.MainActivity" --es systems.victis.paydaylife.ACTION clock-in >/dev/null 2>&1
+sleep 3
+node .github/scripts/webview-flow.mjs 9333 "$OUT" expect-clocked-in || fail "the widget's Clock in button didn't clock in"
+adb exec-out screencap -p > "$OUT/after-widget.png" || true
 echo "Smoke test passed."

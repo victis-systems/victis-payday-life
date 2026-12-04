@@ -42,6 +42,9 @@
       otMult: 1.5,           // overtime pays this many times the rate
       otWeekly: 40,          // overtime after this many hours in a workweek (0 = no weekly overtime)
       otDaily: 0,            // overtime after this many hours in one day (0 = off; 8 in some states)
+      otDouble: 0,           // double time after this many hours in one day (0 = off; 12 in California)
+      otPlace: "US",         // where they work: a state code, "US" (federal rules), "OTHER", or "custom" (their own rules)
+      otJob: "most",         // the kind of job: most, hospital (8 and 80), farm, none
       weekStart: 0,          // the day the workweek starts, 0 = Sunday
       schedule: "biweekly",  // how often payday comes
       payday: null,          // a known payday ("your next payday")
@@ -60,6 +63,11 @@
     out.otMult = Math.max(1, Number(out.otMult) || 1.5);
     out.otWeekly = Math.max(0, Number(out.otWeekly) || 0);
     out.otDaily = Math.max(0, Number(out.otDaily) || 0);
+    out.otDouble = Math.max(0, Number(out.otDouble) || 0);
+    // Settings saved before the overtime rules existed keep the numbers the person typed.
+    if (s.otPlace === undefined && s.otWeekly !== undefined) out.otPlace = "custom";
+    if (out.otPlace !== "custom" && out.otPlace !== "US" && out.otPlace !== "OTHER" && !PLACES[out.otPlace]) out.otPlace = "US";
+    if (!OT_JOBS[out.otJob]) out.otJob = "most";
     out.weekStart = Math.min(6, Math.max(0, Math.round(Number(out.weekStart) || 0)));
     if (SCHEDULES.indexOf(out.schedule) < 0) out.schedule = "biweekly";
     if (!isDate(out.payday)) out.payday = null;
@@ -113,6 +121,100 @@
     return out;
   }
 
+  // ---- Overtime rules ----------------------------------------------------------------------------------
+  // General overtime rules by where someone works and the kind of job, as best the app knows them. They're
+  // a starting point, not legal advice: the person can always set their own rules instead. Federal law
+  // (the FLSA) pays 1.5 times after 40 hours in a workweek; a few places also count by the day.
+  var PLACES = {
+    AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut",
+    DE: "Delaware", DC: "District of Columbia", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois",
+    IN: "Indiana", IA: "Iowa", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland",
+    MA: "Massachusetts", MI: "Michigan", MN: "Minnesota", MS: "Mississippi", MO: "Missouri", MT: "Montana",
+    NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey", NM: "New Mexico", NY: "New York",
+    NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon", PA: "Pennsylvania",
+    PR: "Puerto Rico", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas",
+    UT: "Utah", VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
+  };
+  var OT_JOBS = {
+    most: "Most hourly jobs",
+    hospital: "Hospital or nursing home, on an 8 and 80 schedule",
+    farm: "Farm work",
+    none: "My job doesn't get overtime",
+  };
+  // Nevada pays daily overtime only to people paid under 1.5 times its minimum wage ($18 an hour from July 1, 2026).
+  var NV_DAILY_UNDER = 18;
+  // Returns { weekly, daily, double, seventh, fortnight, mult, notes } for a place, a kind of job, an hourly
+  // rate and a date (rules that phase in by year use the date).
+  function otRule(place, job, rate, date) {
+    var r = { weekly: 40, daily: 0, double: 0, seventh: false, fortnight: 0, mult: 1.5, notes: [] };
+    var name = PLACES[place];
+    var year = isDate(date) ? Number(String(date).slice(0, 4)) : new Date().getFullYear();
+    if (job === "none") {
+      r.weekly = 0;
+      r.notes.push("Some jobs aren't owed overtime, like many salaried managers, some interstate truck drivers and some live-in home care. If you're not sure yours is one, ask your state's labor office.");
+      return r;
+    }
+    if (job === "hospital") {
+      r.weekly = 0; r.daily = 8; r.fortnight = 80;
+      if (place === "CA") r.double = 12;
+      r.notes.push("Only if your hospital or nursing home uses the 8 and 80 schedule (you agreed to it). Otherwise pick Most hourly jobs.");
+      return r;
+    }
+    if (job === "farm") {
+      if (place === "CA") { r.daily = 8; r.double = 12; }
+      else if (place === "WA") { r.weekly = 40; }
+      else if (place === "OR") { r.weekly = year < 2027 ? 48 : 40; }
+      else if (place === "NY") { r.weekly = year < 2028 ? 52 : year < 2030 ? 48 : year < 2032 ? 44 : 40; }
+      else if (place === "CO") { r.weekly = 48; r.daily = 12; }
+      else if (place === "MN") { r.weekly = 48; }
+      else {
+        r.weekly = 0;
+        r.notes.push("Federal law doesn't require overtime for most farm work" + (name ? ", and Payday Life doesn't know of a farm overtime rule in " + name : "") + ". If you're paid overtime anyway, pick Set my own rules.");
+        return r;
+      }
+      if (place === "OR" || place === "NY") r.notes.push(name + " is lowering the farm overtime limit year by year, and Payday Life follows it.");
+      return r;
+    }
+    // Most hourly jobs.
+    if (place === "CA") { r.daily = 8; r.double = 12; r.seventh = true; }
+    else if (place === "AK") { r.daily = 8; r.notes.push("Alaska's daily overtime is for employers with 4 or more workers."); }
+    else if (place === "CO") { r.daily = 12; r.notes.push("Colorado also counts 12 hours in a row across midnight."); }
+    else if (place === "NV") {
+      if (!(rate > 0) || rate < NV_DAILY_UNDER) r.daily = 8;
+      r.notes.push("Nevada pays overtime after 8 hours in a day only if you earn under $" + NV_DAILY_UNDER + " an hour.");
+    }
+    else if (place === "PR") { r.daily = 8; r.notes.push("Puerto Rico: people hired before January 26, 2017 may be owed double time instead."); }
+    else if (place === "OTHER") r.notes.push("Rules outside the US are different. Pick Set my own rules to match your job.");
+    return r;
+  }
+  // The rule that applies on a date: the person's own numbers, or the place's rule.
+  function ruleAt(s, date, rate) {
+    if (s.otPlace === "custom") {
+      return { weekly: s.otWeekly, daily: s.otDaily, double: s.otDouble, seventh: false, fortnight: 0, mult: s.otMult, notes: [] };
+    }
+    return otRule(s.otPlace, s.otJob, rate == null ? s.rate : rate, date);
+  }
+  // Puts a rule in plain words, for setup and the paycheck screen.
+  function ruleText(r) {
+    var parts = [];
+    if (r.daily) parts.push(r.daily + " hours a day");
+    if (r.weekly) parts.push(r.weekly + " a week");
+    if (r.fortnight) parts.push(r.fortnight + " in two weeks");
+    if (!parts.length && !r.double) return "No overtime.";
+    var t = parts.length ? "Overtime after " + parts.join(" or ") + ", at " + r.mult + " times your pay." : "";
+    if (r.double) t += (t ? " " : "") + "Double pay after " + r.double + " hours a day.";
+    if (r.seventh) t += " On a 7th day in a row in the same workweek, every hour is overtime, and double after 8.";
+    return t;
+  }
+  // The two-week stretch for the 8 and 80 schedule: the pay period when payday is every two weeks,
+  // otherwise pairs of workweeks.
+  function fortnightStart(s, date) {
+    if (s.schedule === "biweekly" && isSetUp(s)) { var p = periodContaining(s, date); if (p) return p.start; }
+    var anchor = workweekStart(s, "2026-01-04"), wk = workweekStart(s, date);
+    var idx = Math.floor(daysBetween(anchor, wk) / 7);
+    return addDays(anchor, (idx - (((idx % 2) + 2) % 2)) * 7);
+  }
+
   // ---- Shifts ------------------------------------------------------------------------------------------
   function minutesOf(t) {
     var m = /^(\d{1,2}):(\d{2})$/.exec(String(t || ""));
@@ -131,37 +233,60 @@
     var back = (dayOfWeek(date) - s.weekStart + 7) % 7;
     return addDays(date, -back);
   }
-  // Splits every shift into regular and overtime hours and works out its pay. Overtime is counted per
-  // workweek (and per day when daily overtime is on), in the order the shifts were worked. Returns a map from
-  // shift id to { hours, reg, ot, rate, wages, cashTips, cardTips, extra }.
+  // Splits every shift into regular, overtime and double-time hours and works out its pay, using the
+  // overtime rule for where the person works (ruleAt). Daily limits count first, then the week (or the two
+  // weeks on an 8 and 80 schedule), in the order the shifts were worked. Returns a map from shift id to
+  // { hours, reg, ot, dt, rate, mult, wages, cashTips, cardTips, extra }, where ot counts all overtime hours
+  // and dt the double-time ones among them.
   function shiftPay(shifts, s) {
     var list = (shifts || []).filter(function (x) { return isDate(x.date); }).slice().sort(function (a, b) {
       return a.date < b.date ? -1 : a.date > b.date ? 1 : (minutesOf(a.start) || 0) - (minutesOf(b.start) || 0);
     });
-    var out = {}, weekReg = {}, dayHours = {};
+    var worked = {};
+    list.forEach(function (sh) { if (shiftMinutes(sh) > 0) worked[sh.date] = true; });
+    function seventhDay(date, wk) {
+      if (daysBetween(wk, date) !== 6) return false;
+      for (var i = 0; i < 6; i++) if (!worked[addDays(wk, i)]) return false;
+      return true;
+    }
+    var out = {}, weekReg = {}, dayHours = {}, fortReg = {};
     list.forEach(function (sh) {
       var h = shiftMinutes(sh) / 60;
+      var rate = Number(sh.rate) > 0 ? Number(sh.rate) : s.rate;
+      var r = ruleAt(s, sh.date, rate);
       var wk = workweekStart(s, sh.date);
-      var ot = 0, reg = h;
-      if (s.otDaily > 0) {
-        var before = dayHours[sh.date] || 0;
-        var room = Math.max(0, s.otDaily - before);
-        ot += Math.max(0, h - room);
-        reg = h - ot;
-        dayHours[sh.date] = before + h;
+      var before = dayHours[sh.date] || 0;
+      dayHours[sh.date] = before + h;
+      var reg = h, ot = 0, dt = 0;
+      if (r.seventh && seventhDay(sh.date, wk)) {
+        ot = Math.max(0, Math.min(h, 8 - before));
+        dt = h - ot;
+        reg = 0;
+      } else {
+        if (r.daily > 0) {
+          var over = Math.max(0, h - Math.max(0, r.daily - before));
+          ot += over; reg -= over;
+        }
+        if (r.double > 0) {
+          var overD = Math.max(0, h - Math.max(0, r.double - before));
+          var fromOt = Math.min(ot, overD);
+          ot -= fromOt; reg -= overD - fromOt; dt += overD;
+        }
       }
-      if (s.otWeekly > 0) {
-        var used = weekReg[wk] || 0;
-        var roomW = Math.max(0, s.otWeekly - used);
-        var over = Math.max(0, reg - roomW);
-        ot += over;
-        reg -= over;
+      if (r.weekly > 0) {
+        var overW = Math.max(0, reg - Math.max(0, r.weekly - (weekReg[wk] || 0)));
+        ot += overW; reg -= overW;
+      }
+      if (r.fortnight > 0) {
+        var fk = fortnightStart(s, sh.date);
+        var overF = Math.max(0, reg - Math.max(0, r.fortnight - (fortReg[fk] || 0)));
+        ot += overF; reg -= overF;
+        fortReg[fk] = (fortReg[fk] || 0) + reg;
       }
       weekReg[wk] = (weekReg[wk] || 0) + reg;
-      var rate = Number(sh.rate) > 0 ? Number(sh.rate) : s.rate;
       out[sh.id] = {
-        hours: h, reg: reg, ot: ot, rate: rate,
-        wages: reg * rate + ot * rate * s.otMult,
+        hours: h, reg: reg, ot: ot + dt, dt: dt, rate: rate, mult: r.mult,
+        wages: reg * rate + ot * rate * r.mult + dt * rate * 2,
         cashTips: Math.max(0, Number(sh.cashTips) || 0),
         cardTips: Math.max(0, Number(sh.cardTips) || 0),
         extra: Math.max(0, Number(sh.extra) || 0),
@@ -199,12 +324,12 @@
   // or before its end), `expected` adds the person's usual hours for the days left, at the regular rate.
   function paycheck(s, data, p, asOf) {
     var pays = shiftPay(data.shifts, s);
-    var c = { start: p.start, end: p.end, payday: p.payday, shifts: 0, hours: 0, reg: 0, ot: 0, wages: 0, cashTips: 0, cardTips: 0, extra: 0 };
+    var c = { start: p.start, end: p.end, payday: p.payday, shifts: 0, hours: 0, reg: 0, ot: 0, dt: 0, wages: 0, cashTips: 0, cardTips: 0, extra: 0 };
     (data.shifts || []).forEach(function (sh) {
       if (!isDate(sh.date) || sh.date < p.start || sh.date > p.end) return;
       var x = pays[sh.id];
       if (!x) return;
-      c.shifts++; c.hours += x.hours; c.reg += x.reg; c.ot += x.ot; c.wages += x.wages;
+      c.shifts++; c.hours += x.hours; c.reg += x.reg; c.ot += x.ot; c.dt += x.dt; c.wages += x.wages;
       c.cashTips += x.cashTips; c.cardTips += x.cardTips; c.extra += x.extra;
     });
     c.gross = c.wages + c.extra + (s.cardTipsOnCheck ? c.cardTips : 0);
@@ -322,6 +447,7 @@
     periodContaining: periodContaining, nextPeriod: nextPeriod, prevPeriod: prevPeriod,
     periodPaidOnOrAfter: periodPaidOnOrAfter, periodsPaidBetween: periodsPaidBetween,
     minutesOf: minutesOf, shiftMinutes: shiftMinutes, workweekStart: workweekStart, shiftPay: shiftPay,
+    PLACES: PLACES, OT_JOBS: OT_JOBS, otRule: otRule, ruleAt: ruleAt, ruleText: ruleText, fortnightStart: fortnightStart,
     withholding: withholding, usualHours: usualHours, paycheck: paycheck, takeHome: takeHome, pastChecks: pastChecks,
     billDates: billDates, isPaid: isPaid, moneyLine: moneyLine,
   };

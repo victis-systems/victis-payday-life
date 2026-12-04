@@ -1,0 +1,3 @@
+• Home-screen widget: next payday, this week's hours and a Clock in button.
+• Reminders you can turn on: payday, the day before a bill is due, and if you're still on the clock. They come from your phone, with no internet.
+• Overtime rules by state and kind of job: weekly, daily, double time, the hospital 8 and 80 schedule and farm work. Or set your own. General rules, not legal advice.
