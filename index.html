@@ -92,6 +92,9 @@
     nav#nav button { flex: 1; min-height: 64px; background: none; border: none; font-weight: 600; font-size: 15px; color: var(--soft); border-top: 3px solid transparent; }
     nav#nav button[aria-current="page"] { color: var(--accent); border-top-color: var(--accent); }
     #toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 12px 18px; border-radius: 14px; font-size: 16px; z-index: 30; max-width: 90vw; text-align: center; display: none; }
+    #toast .toast-undo { background: none; border: none; color: var(--accent-soft); font-weight: 700; text-decoration: underline; padding: 6px 4px 6px 12px; min-height: 40px; }
+    .hidden-amt { letter-spacing: 2px; }
+    .week { margin: 10px 0 0; }
     .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   </style>
 </head>
@@ -122,7 +125,7 @@
 
   // ---- Storage -------------------------------------------------------------------------------------------
   function blank() {
-    return { v: 1, settings: P.defaults(), shifts: [], bills: [], checks: {}, moneyNow: null, moneyNowAt: null, clock: null, ai: { key: null, balance: null } };
+    return { v: 1, settings: P.defaults(), shifts: [], bills: [], checks: {}, moneyNow: null, moneyNowAt: null, clock: null, ai: { key: null, balance: null }, prefs: { clock: "auto", hide: false } };
   }
   function clean(d) {
     var b = blank();
@@ -134,10 +137,20 @@
     b.moneyNow = d.moneyNow == null || d.moneyNow === "" || isNaN(Number(d.moneyNow)) ? null : Number(d.moneyNow);
     b.moneyNowAt = P.isDate(d.moneyNowAt) ? d.moneyNowAt : null;
     b.clock = d.clock && d.clock.startedAt ? d.clock : null;
+    b.prefs = { clock: d.prefs && (d.prefs.clock === "12" || d.prefs.clock === "24") ? d.prefs.clock : "auto", hide: !!(d.prefs && d.prefs.hide) };
     b.ai = d.ai && typeof d.ai === "object" ? { key: d.ai.key || null, balance: typeof d.ai.balance === "number" ? d.ai.balance : null } : { key: null, balance: null };
     return b;
   }
-  function num(v) { var n = Number(v); return isFinite(n) && n > 0 ? n : 0; }
+  // Reads an amount the way people type it: "10.50", "10,50", "1,050", "1.050,50" or "$12".
+  function amount(v) {
+    var t = String(v == null ? "" : v).trim().replace(/[\s$\u20ac\u00a3]/g, "");
+    if (t === "") return NaN;
+    if (/^-?\d+,\d{1,2}$/.test(t)) t = t.replace(",", ".");
+    else if (/^-?\d{1,3}(\.\d{3})+,\d{1,2}$/.test(t)) t = t.replace(/\./g, "").replace(",", ".");
+    else t = t.replace(/,/g, "");
+    return /^-?\d*\.?\d+$/.test(t) ? Number(t) : NaN;
+  }
+  function num(v) { var n = typeof v === "number" ? v : amount(v); return isFinite(n) && n > 0 ? n : 0; }
   function cleanShift(s) {
     return {
       id: String(s.id), date: s.date, start: String(s.start || ""), end: String(s.end || ""), breakMin: num(s.breakMin),
@@ -181,6 +194,8 @@
   function today() { return P.today(); }
   function nowTime() { var d = new Date(); return P.pad(d.getHours()) + ":" + P.pad(d.getMinutes()); }
   var M = P.money;
+  // On the Payday screen amounts can be hidden, for a phone that other people look at.
+  function HM(n) { return data.prefs.hide ? '<span class="hidden-amt">$&bull;&bull;&bull;</span>' : M(n); }
   function fmtDate(s, long) {
     if (!P.isDate(s)) return "";
     var d = P.parse(s);
@@ -188,9 +203,20 @@
     return day + ", " + MONTHS[d.getMonth()] + " " + d.getDate();
   }
   function fmtShort(s) { var d = P.parse(s); return MONTHS[d.getMonth()] + " " + d.getDate(); }
+  // 12 or 24 hour time: the person's choice in Settings, or what the phone's language uses.
+  function use24() {
+    var c = data.prefs && data.prefs.clock;
+    if (c === "24") return true;
+    if (c === "12") return false;
+    try {
+      var o = new Intl.DateTimeFormat(navigator.language || undefined, { hour: "numeric" }).resolvedOptions();
+      return o.hourCycle ? o.hourCycle === "h23" || o.hourCycle === "h24" : o.hour12 === false;
+    } catch (e) { return false; }
+  }
   function fmtTime(t) {
     var m = P.minutesOf(t);
     if (m === null) return "";
+    if (use24()) return P.pad(Math.floor(m / 60)) + ":" + P.pad(m % 60);
     var h = Math.floor(m / 60), mm = m % 60, ap = h >= 12 ? "PM" : "AM";
     h = h % 12 || 12;
     return h + ":" + P.pad(mm) + " " + ap;
@@ -209,13 +235,22 @@
   function settings() { return data.settings; }
   function setUp() { return P.isSetUp(data.settings); }
 
-  var toastTimer = null;
-  function toast(msg) {
+  var toastTimer = null, toastUndo = null;
+  // A short message at the bottom. With undo, it carries an Undo button for a few seconds, so deleting
+  // something by mistake is one tap to fix instead of a "Are you sure?" box every time.
+  function toast(msg, undo) {
     var t = document.getElementById("toast");
-    t.textContent = msg;
+    toastUndo = undo || null;
+    t.innerHTML = esc(msg) + (undo ? ' <button class="toast-undo" data-act="toast-undo">Undo</button>' : "");
     t.style.display = "block";
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.style.display = "none"; }, 3200);
+    toastTimer = setTimeout(function () { t.style.display = "none"; toastUndo = null; }, undo ? 7000 : 3200);
+  }
+  function runUndo() {
+    var f = toastUndo;
+    toastUndo = null;
+    document.getElementById("toast").style.display = "none";
+    if (f) f();
   }
 
   // Changes the money the person said they have now, when they've told us, so the line stays current.
@@ -255,7 +290,7 @@
     var app = document.getElementById("app");
     var html;
     if (!setUp() && !(view && view.name === "setup")) html = viewWelcome();
-    else if (view) html = ({ setup: viewSetup, shift: viewShiftForm, bill: viewBillForm, check: viewCheck, money: viewMoney })[view.name]();
+    else if (view) html = ({ setup: viewSetup, shift: viewShiftForm, bill: viewBillForm, check: viewCheck, money: viewMoney, clockfix: viewClockFix })[view.name]();
     else html = ({ home: viewHome, shifts: viewShifts, bills: viewBills, settings: viewSettings })[tab]();
     app.innerHTML = html;
     renderNav();
@@ -291,7 +326,9 @@
     var days = DAYS.map(function (d, i) { return '<option value="' + i + '"' + (s.weekStart === i ? " selected" : "") + ">" + d + "</option>"; }).join("");
     return (first ? "" : backBtn()) + "<h1>" + (first ? "Set up my pay" : "My pay") + "</h1>" + flashHtml() +
       '<label for="f-rate">Hourly pay<span class="hint">Before taxes, in dollars</span></label>' +
-      '<input type="number" inputmode="decimal" step="0.01" min="0" id="f-rate" value="' + (s.rate || "") + '" placeholder="15.50" />' +
+      '<input type="text" inputmode="decimal" autocomplete="off" id="f-rate" value="' + (s.rate || "") + '" placeholder="15.50" />' +
+      (first || !(s.rate > 0) ? "" : '<label for="f-ratefrom">If your pay changed, the new pay starts on<span class="hint">Shifts before this day keep your old pay of ' + M(s.rate) + " an hour</span></label>" +
+        '<input type="date" id="f-ratefrom" value="' + today() + '" />') +
       '<label for="f-sched">How often is payday?</label><select id="f-sched">' + sched + "</select>" +
       '<label for="f-payday">Your next payday</label><input type="date" id="f-payday" value="' + esc(s.payday || "") + '" />' +
       '<label for="f-covers">Last day of work that check pays for<span class="hint">Your paystub calls this the end of the pay period</span></label>' +
@@ -313,7 +350,7 @@
   }
   function saveSetup() {
     var s = P.normalize({
-      rate: val("f-rate"), schedule: val("f-sched"), payday: val("f-payday"), coversTo: val("f-covers"),
+      rate: num(val("f-rate")), schedule: val("f-sched"), payday: val("f-payday"), coversTo: val("f-covers"),
       otWeekly: val("f-otw"), otMult: val("f-otm"), otDaily: val("f-otd"), weekStart: val("f-week"),
       cardTipsOnCheck: checked("f-cardtips"), withholdPct: val("f-wh"), withholdAuto: checked("f-whauto"),
       usualHours: val("f-usual") === "" ? null : val("f-usual"),
@@ -325,13 +362,18 @@
     if (gap < 0) return fail("The last day of work has to be on or before payday.");
     if (gap > 31) return fail("That's more than a month between the end of the pay period and payday. Check the two dates.");
     var wasSetUp = setUp();
+    var old = data.settings, kept = 0, from = val("f-ratefrom");
+    // A raise (or a cut) only counts from the day it starts: shifts before it keep the old pay.
+    if (wasSetUp && old.rate > 0 && s.rate !== old.rate && P.isDate(from)) {
+      data.shifts.forEach(function (sh) { if (sh.date < from && !sh.rate) { sh.rate = old.rate; kept++; } });
+    }
     data.settings = s;
     save();
     view = null; stack = [];
     tab = "home";
     render();
     window.scrollTo(0, 0);
-    toast(wasSetUp ? "Saved" : "All set. Clock in when your shift starts.");
+    toast(!wasSetUp ? "All set. Clock in when your shift starts." : kept ? "Saved. Shifts before " + fmtShort(from) + " keep " + M(old.rate) + " an hour." : "Saved");
     function fail(t) { flash = { kind: "error", text: t }; render(); window.scrollTo(0, 0); }
   }
 
@@ -339,21 +381,22 @@
   function viewHome() {
     var t = today();
     var line = P.moneyLine(settings(), data, t, 42);
-    var html = "<h1>Payday</h1>";
+    var html = '<div class="spread"><h1>Payday</h1><button class="link small" data-act="toggle-hide">' + (data.prefs.hide ? "Show amounts" : "Hide amounts") + "</button></div>";
     html += clockCard();
+    html += weekLine();
     var nx = line.next;
     if (nx) {
       var c = nx.check, wh = line.withholding;
       html += '<div class="card"><div class="soft">Next payday</div>' +
         '<div class="verdict">' + esc(fmtDate(nx.date, true)) + ' <span class="faint">(' + inDays(nx.date) + ")</span></div>" +
-        '<div class="big">' + (nx.estimate ? "About " : "") + M(nx.amount) + "</div>" +
+        '<div class="big">' + (nx.estimate ? "About " : "") + HM(nx.amount) + "</div>" +
         '<p class="small soft" style="margin:0">' +
         (!c.hours && !nx.estimate ? "Log your shifts and this shows what the check will be." : nx.estimate
-          ? M(nx.logged) + " from the " + hrs(c.hours) + " you've logged, plus about " + M(nx.more) + " if you work your usual hours until " + esc(fmtShort(c.end)) + "."
+          ? HM(nx.logged) + " from the " + hrs(c.hours) + " you've logged, plus about " + HM(nx.more) + " if you work your usual hours until " + esc(fmtShort(c.end)) + "."
           : "From the " + hrs(c.hours) + " you logged, " + esc(fmtShort(c.start)) + " to " + esc(fmtShort(c.end)) + ".") +
         "</p>" +
         '<p class="faint" style="margin-bottom:0">After about ' + wh.pct + "% taken out for taxes and the rest" + (wh.learned ? " (learned from your checks)" : "") + ". " +
-        (c.cashTips ? "Plus " + M(c.cashTips) + " cash tips already in your pocket." : "") + "</p>" +
+        (c.cashTips ? "Plus " + HM(c.cashTips) + " cash tips already in your pocket." : "") + "</p>" +
         '<button class="link" data-check="' + nx.date + '">See this paycheck</button></div>';
     }
     html += verdictCard(line);
@@ -372,7 +415,26 @@
       (onBreak ? '<p class="small"><span class="tag">On break</span></p>' : "") +
       '<div class="two" style="margin-top:8px">' +
       (onBreak ? '<button class="btn" data-act="break-end">End break</button>' : '<button class="btn" data-act="break-start">Start break</button>') +
-      '<button class="btn primary" data-act="clock-out">Clock out</button></div></div>';
+      '<button class="btn primary" data-act="clock-out">Clock out</button></div>' +
+      '<div class="row"><button class="link small" data-act="clock-fix">Wrong start time? Change it</button></div></div>';
+  }
+  // Hours this workweek, the running clock included, and how many are left before weekly overtime.
+  function weekHours() {
+    var s = settings(), t = today(), wk = P.workweekStart(s, t), mins = 0;
+    data.shifts.forEach(function (sh) { if (sh.date >= wk && sh.date <= t) mins += P.shiftMinutes(sh); });
+    var c = data.clock;
+    if (c && c.date >= wk) {
+      var now = Date.now();
+      mins += Math.max(0, (now - c.startedAt - (c.breakMin || 0) * 60000 - (c.breakStartedAt ? now - c.breakStartedAt : 0)) / 60000);
+    }
+    return { hours: mins / 60, start: wk };
+  }
+  function weekLine() {
+    var s = settings(), w = weekHours();
+    if (!w.hours && !data.clock) return "";
+    var left = s.otWeekly > 0 ? s.otWeekly - w.hours : null;
+    var tail = left == null ? "" : left > 0 ? " · " + hrs(left) + " until overtime" : ' · <b class="good-t">' + hrs(-left) + " overtime</b>";
+    return '<p class="small soft week" id="week-line">This week, since ' + esc(fmtDate(w.start)) + ": <b>" + esc(hrs(w.hours)) + "</b>" + tail + "</p>";
   }
   function clockText() {
     var c = data.clock;
@@ -388,11 +450,11 @@
     if (data.moneyNow == null) {
       return '<div class="card"><p style="margin-top:0"><b>Will I make it to payday?</b></p>' +
         '<p class="small soft">Tell Payday Life how much money you have right now, and add your bills. It shows which bills land before payday and whether you have enough.</p>' +
-        '<label for="f-have">Money I have right now</label><input type="number" inputmode="decimal" step="0.01" id="f-have" placeholder="0" />' +
+        '<label for="f-have">Money I have right now</label><input type="text" inputmode="decimal" autocomplete="off" id="f-have" placeholder="0" />' +
         '<div style="margin-top:10px"><button class="btn primary wide" data-act="save-have">Save</button></div></div>';
     }
     var stale = data.moneyNowAt && data.moneyNowAt !== today();
-    var have = '<p class="faint" style="margin-bottom:0">Money you have now: <b>' + M(data.moneyNow) + "</b>" +
+    var have = '<p class="faint" style="margin-bottom:0">Money you have now: <b>' + HM(data.moneyNow) + "</b>" +
       (stale ? " (you said so " + esc(inDays(data.moneyNowAt)) + ")" : "") + ' <button class="link" data-act="money">Change</button></p>';
     if (!v) return '<div class="card">' + have + "</div>";
     var n = v.bills.length;
@@ -403,11 +465,11 @@
     var ok = v.left >= 0;
     var html = '<div class="card ' + (ok ? "good" : "bad") + '">' +
       '<div class="verdict ' + (ok ? "good-t" : "bad-t") + '">' +
-      (ok ? "Yes, you can cover " + (n === 1 ? "it" : "them") : "Short by " + M(-v.left)) + "</div>" +
-      '<p class="small" style="margin:0">' + (n === 1 ? "1 bill comes" : n + " bills come") + " to " + M(v.need) + " before " + esc(fmtDate(v.payday)) + ". " +
-      (ok ? M(v.left) + " left after." : "You have " + M(v.have) + ".") + "</p>" +
+      (ok ? "Yes, you can cover " + (n === 1 ? "it" : "them") : "Short by " + HM(-v.left)) + "</div>" +
+      '<p class="small" style="margin:0">' + (n === 1 ? "1 bill comes" : n + " bills come") + " to " + HM(v.need) + " before " + esc(fmtDate(v.payday)) + ". " +
+      (ok ? HM(v.left) + " left after." : "You have " + HM(v.have) + ".") + "</p>" +
       '<ul class="list" style="margin-top:8px">' + v.bills.map(function (e) {
-        return '<li class="item"><span class="what">' + esc(e.name) + ' <span class="faint">' + (e.late ? '<span class="tag bad">Late, was due ' + esc(fmtShort(e.due)) + "</span>" : esc(fmtDate(e.date))) + '</span></span><span class="amt">' + M(-e.amount) + "</span></li>";
+        return '<li class="item"><span class="what">' + esc(e.name) + ' <span class="faint">' + (e.late ? '<span class="tag bad">Late, was due ' + esc(fmtShort(e.due)) + "</span>" : esc(fmtDate(e.date))) + '</span></span><span class="amt">' + HM(-e.amount) + "</span></li>";
       }).join("") + "</ul>" + have + "</div>";
     return html;
   }
@@ -417,10 +479,10 @@
     html += line.events.map(function (e) {
       var neg = data.moneyNow != null && e.balance < 0;
       var title = e.kind === "pay" ? "Payday" + (e.estimate ? " (estimate)" : "") : esc(e.name) + (e.late ? ' <span class="tag bad">Late</span>' : "");
-      var amt = (e.amount >= 0 ? "+" : "") + M(e.amount);
+      var amt = (e.amount >= 0 ? "+" : "") + HM(e.amount);
       return '<li class="item"><span class="what"><b>' + title + '</b><br><span class="faint">' + esc(fmtDate(e.date)) + "</span></span>" +
         '<span class="amt"><span class="' + (e.kind === "pay" ? "good-t" : "") + '">' + amt + "</span>" +
-        (data.moneyNow != null ? '<br><span class="faint ' + (neg ? "bad-t" : "") + '">' + (neg ? "Short " + M(-e.balance) : M(e.balance) + " left") + "</span>" : "") + "</span></li>";
+        (data.moneyNow != null ? '<br><span class="faint ' + (neg ? "bad-t" : "") + '">' + (neg ? "Short " + HM(-e.balance) : HM(e.balance) + " left") + "</span>" : "") + "</span></li>";
     }).join("");
     html += "</ul>";
     if (data.moneyNow == null) html += '<p class="faint">Add the money you have now to see what\'s left after each one.</p>';
@@ -430,12 +492,36 @@
   function viewMoney() {
     return backBtn() + "<h1>Money I have now</h1>" +
       '<p class="soft">Cash plus what\'s in your bank account. Payday Life adds your paychecks and cash tips and takes off bills when you mark them paid.</p>' +
-      '<label for="f-have">Money I have right now</label><input type="number" inputmode="decimal" step="0.01" id="f-have" value="' + (data.moneyNow == null ? "" : data.moneyNow) + '" />' +
+      '<label for="f-have">Money I have right now</label><input type="text" inputmode="decimal" autocomplete="off" id="f-have" value="' + (data.moneyNow == null ? "" : data.moneyNow) + '" />' +
       '<div style="margin-top:14px"><button class="btn primary huge" data-act="save-have">Save</button></div>' +
       (data.moneyNow != null ? '<div style="margin-top:10px"><button class="btn ghost wide" data-act="clear-have">Stop tracking money I have</button></div>' : "");
   }
 
   // ---- Clock -------------------------------------------------------------------------------------------
+  // Forgot to clock in on time, or tapped Clock in by mistake: fix it without losing the shift.
+  function viewClockFix() {
+    var c = data.clock;
+    if (!c) return backBtn() + "<h1>Not on the clock</h1>";
+    return backBtn() + "<h1>Change the start</h1>" + flashHtml() +
+      '<label for="f-cdate">Day you started</label><input type="date" id="f-cdate" value="' + esc(c.date) + '" />' +
+      '<label for="f-ctime">Time you started</label><input type="time" id="f-ctime" value="' + esc(c.start) + '" />' +
+      '<div style="margin-top:20px"><button class="btn primary huge" data-act="save-clockfix">Save</button></div>' +
+      '<div style="margin-top:10px"><button class="btn ghost wide" data-act="cancel-clock">I clocked in by mistake</button></div>';
+  }
+  function saveClockFix() {
+    var c = data.clock, d = val("f-cdate"), tm = val("f-ctime");
+    var fail = function (t) { flash = { kind: "error", text: t }; render(); };
+    if (!c) return back();
+    if (!P.isDate(d) || P.minutesOf(tm) === null) return fail("Pick the day and the time you started.");
+    var parts = tm.split(":"), at = P.parse(d);
+    at.setHours(Number(parts[0]), Number(parts[1]), 0, 0);
+    if (at.getTime() > Date.now()) return fail("That start time hasn't happened yet.");
+    if (Date.now() - at.getTime() > 20 * 3600000) return fail("That's more than 20 hours ago. Add the shift by hand instead.");
+    c.date = d; c.start = tm; c.startedAt = at.getTime();
+    save();
+    back();
+    toast("Start changed to " + fmtTime(tm));
+  }
   function clockIn() {
     data.clock = { date: today(), start: nowTime(), startedAt: Date.now(), breakStartedAt: null, breakMin: 0 };
     save();
@@ -463,6 +549,7 @@
     var s = settings();
     var html = "<h1>Shifts</h1>";
     html += data.clock ? clockCard() : '<div class="two"><button class="btn primary" data-act="clock-in">Clock in</button><button class="btn" data-act="add-shift">Add a shift</button></div>';
+    html += weekLine();
     if (!data.shifts.length) return html + '<p class="soft" style="margin-top:16px">No shifts yet. Clock in when you start, or add one by hand.</p>';
     var pays = P.shiftPay(data.shifts, s);
     var byPeriod = {};
@@ -490,21 +577,24 @@
     var sh = view.id ? find(data.shifts, view.id) : null;
     var d = sh || view.draft || { date: today(), start: "", end: "", breakMin: 0 };
     var ttl = sh ? "Edit shift" : view.fromClock ? "Clocked out" : "Add a shift";
+    var last = !sh && !view.fromClock && !view.draft ? lastShift() : null;
     return backBtn() + "<h1>" + ttl + "</h1>" + flashHtml() +
       (view.fromClock ? '<p class="soft">Check the times, add any tips, then save.</p>' : "") +
+      (last ? '<button class="btn wide" data-act="fill-last">Same times as last shift: ' + esc(fmtTime(last.start)) + " to " + esc(fmtTime(last.end)) + "</button>" : "") +
       '<label for="f-date">Day the shift started</label><input type="date" id="f-date" value="' + esc(d.date) + '" />' +
       '<div class="two"><div><label for="f-start">Start</label><input type="time" id="f-start" value="' + esc(d.start) + '" /></div>' +
       '<div><label for="f-end">End</label><input type="time" id="f-end" value="' + esc(d.end) + '" /></div></div>' +
       '<label for="f-break">Unpaid break, minutes</label><input type="number" inputmode="numeric" min="0" id="f-break" value="' + (d.breakMin || 0) + '" />' +
-      '<div class="two"><div><label for="f-cash">Cash tips</label><input type="number" inputmode="decimal" step="0.01" min="0" id="f-cash" value="' + (d.cashTips || "") + '" placeholder="0" /></div>' +
-      '<div><label for="f-card">Card tips</label><input type="number" inputmode="decimal" step="0.01" min="0" id="f-card" value="' + (d.cardTips || "") + '" placeholder="0" /></div></div>' +
+      '<div class="two"><div><label for="f-cash">Cash tips</label><input type="text" inputmode="decimal" autocomplete="off" id="f-cash" value="' + (d.cashTips || "") + '" placeholder="0" /></div>' +
+      '<div><label for="f-card">Card tips</label><input type="text" inputmode="decimal" autocomplete="off" id="f-card" value="' + (d.cardTips || "") + '" placeholder="0" /></div></div>' +
       '<label for="f-extra">Extra pay<span class="hint">A shift bonus, holiday pay or a flat amount for the shift</span></label>' +
-      '<input type="number" inputmode="decimal" step="0.01" min="0" id="f-extra" value="' + (d.extra || "") + '" placeholder="0" />' +
+      '<input type="text" inputmode="decimal" autocomplete="off" id="f-extra" value="' + (d.extra || "") + '" placeholder="0" />' +
       '<label for="f-srate">Different hourly pay for this shift<span class="hint">Leave empty for your usual ' + M(settings().rate) + "</span></label>" +
-      '<input type="number" inputmode="decimal" step="0.01" min="0" id="f-srate" value="' + (d.rate || "") + '" />' +
+      '<input type="text" inputmode="decimal" autocomplete="off" id="f-srate" value="' + (d.rate || "") + '" />' +
       '<label for="f-note">Note</label><input type="text" id="f-note" maxlength="200" value="' + esc(d.note || "") + '" />' +
       '<div style="margin-top:20px"><button class="btn primary huge" data-act="save-shift">Save shift</button></div>' +
-      (sh ? '<div style="margin-top:10px"><button class="btn danger wide" data-act="delete-shift">Delete this shift</button></div>' : "") +
+      (sh ? '<div style="margin-top:10px"><button class="btn wide" data-act="copy-shift">Copy to another day</button></div>' +
+        '<div style="margin-top:10px"><button class="btn danger wide" data-act="delete-shift">Delete this shift</button></div>' : "") +
       (view.fromClock ? '<div style="margin-top:10px"><button class="btn ghost wide" data-act="discard-clock">Throw this shift away</button></div>' : "");
   }
   function saveShift() {
@@ -527,6 +617,11 @@
     var msg = "Saved: " + hrs(P.shiftMinutes(sh) / 60) + (cashDelta > 0 && data.moneyNow != null ? ", cash tips added to your money" : "");
     back();
     toast(msg);
+  }
+  function lastShift() {
+    var l = null;
+    data.shifts.forEach(function (sh) { if (!l || sh.date > l.date || (sh.date === l.date && (P.minutesOf(sh.start) || 0) > (P.minutesOf(l.start) || 0))) l = sh; });
+    return l;
   }
   function find(list, id) { for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i]; return null; }
 
@@ -574,7 +669,7 @@
     var reps = Object.keys(REPEAT_NAMES).map(function (k) { return '<option value="' + k + '"' + (b.repeat === k ? " selected" : "") + ">" + REPEAT_NAMES[k] + "</option>"; }).join("");
     return backBtn() + "<h1>" + (view.id ? "Edit bill" : "Add a bill") + "</h1>" + flashHtml() +
       '<label for="f-bname">What is it?</label><input type="text" id="f-bname" maxlength="60" value="' + esc(b.name) + '" placeholder="Rent" />' +
-      '<label for="f-bamt">Amount</label><input type="number" inputmode="decimal" step="0.01" min="0" id="f-bamt" value="' + (b.amount || "") + '" />' +
+      '<label for="f-bamt">Amount</label><input type="text" inputmode="decimal" autocomplete="off" id="f-bamt" value="' + (b.amount || "") + '" />' +
       '<label for="f-brep">How often</label><select id="f-brep" data-change="bill-repeat">' + reps + "</select>" +
       '<div id="bill-when">' + billWhen(b.repeat, b) + "</div>" +
       '<div style="margin-top:20px"><button class="btn primary huge" data-act="save-bill">Save bill</button></div>' +
@@ -631,7 +726,9 @@
     var html = backBtn() + "<h1>Paycheck for " + esc(fmtDate(p.payday)) + "</h1>" +
       '<p class="soft">Work from ' + esc(fmtDate(p.start)) + " to " + esc(fmtDate(p.end)) + ".</p>" +
       '<div class="row"><button class="btn" data-check="' + P.prevPeriod(s, p).payday + '" data-replace="1">&larr; Earlier</button>' +
-      '<button class="btn" data-check="' + P.nextPeriod(s, p).payday + '" data-replace="1">Later &rarr;</button></div>' + flashHtml();
+      '<button class="btn" data-check="' + P.nextPeriod(s, p).payday + '" data-replace="1">Later &rarr;</button>' +
+      (P.periodPaidOnOrAfter(s, t).payday !== p.payday ? '<button class="btn ghost" data-check="' + P.periodPaidOnOrAfter(s, t).payday + '" data-replace="1">Next payday</button>' : "") +
+      "</div>" + flashHtml();
     html += '<div class="card"><ul class="list">' +
       li(c.shifts + (c.shifts === 1 ? " shift" : " shifts"), hrs(c.hours)) +
       li("Regular pay", hrs(c.reg) + " · " + M(c.wages - otWages(c, s))) +
@@ -653,7 +750,7 @@
         '<button class="link" data-act="unreceive">Change it</button></div>';
     } else if (p.payday <= t) {
       html += '<div class="card"><label for="f-got" style="margin-top:0">Amount on the check (take-home)</label>' +
-        '<input type="number" inputmode="decimal" step="0.01" min="0" id="f-got" />' +
+        '<input type="text" inputmode="decimal" autocomplete="off" id="f-got" />' +
         (data.moneyNow != null ? '<label class="check"><input type="checkbox" id="f-gotadd" checked /> Add it to the money I have now</label>' : "") +
         '<div style="margin-top:10px"><button class="btn primary wide" data-act="receive">Save</button></div></div>';
     } else {
@@ -672,9 +769,9 @@
   }
   function li(a, b) { return '<li class="item"><span class="what">' + a + '</span><span class="amt">' + b + "</span></li>"; }
   function receive() {
-    var v = val("f-got");
-    if (v === "" || isNaN(Number(v)) || Number(v) < 0) { flash = { kind: "error", text: "Type the take-home amount on the check." }; render(); return; }
-    var amt = P.round2(Number(v));
+    var v = amount(val("f-got"));
+    if (!isFinite(v) || v < 0) { flash = { kind: "error", text: "Type the take-home amount on the check." }; render(); return; }
+    var amt = P.round2(v);
     var rec = data.checks[view.payday] = data.checks[view.payday] || {};
     rec.received = amt;
     rec.at = Date.now();
@@ -825,6 +922,13 @@
       '<button class="btn primary" data-act="redeem"' + (busy.redeem ? " disabled" : "") + ">" + (busy.redeem ? "Adding…" : "Add") + "</button></div>" +
       (data.ai.key ? '<div class="row" style="margin-top:8px"><button class="btn ghost" data-act="refresh-balance">Check balance</button></div>' : "") +
       (flash && tab === "settings" ? flashHtml() : "") + "</div>";
+    html += '<h2>Display</h2><div class="card">' +
+      '<label for="f-clockfmt" style="margin-top:0">Times</label><select id="f-clockfmt" data-change="clock-format">' +
+      [["auto", "Like my phone's language"], ["12", "12-hour (5:30 PM)"], ["24", "24-hour (17:30)"]].map(function (o) {
+        return '<option value="' + o[0] + '"' + (data.prefs.clock === o[0] ? " selected" : "") + ">" + o[1] + "</option>";
+      }).join("") + "</select>" +
+      '<label class="check"><input type="checkbox" id="f-hide" data-change="hide"' + (data.prefs.hide ? " checked" : "") + " /> Hide amounts on the Payday screen</label>" +
+      '<p class="faint" style="margin-bottom:0">Amounts can be typed with a dot or a comma, like 10.50 or 10,50.</p></div>';
     html += '<h2>Backup</h2><div class="card"><p class="small" style="margin-top:0">Your shifts, bills and paychecks live only on this phone. Save a backup now and then, and keep it somewhere safe.</p>' +
       '<div class="row"><button class="btn" data-act="export">Save a backup</button><button class="btn ghost" data-act="import">Restore from a backup</button></div>' +
       '<div class="row" style="margin-top:8px"><button class="btn ghost" data-act="export-csv">Save my shifts as a spreadsheet (CSV)</button></div>' +
@@ -957,27 +1061,68 @@
       case "clock-out": clockOut(); break;
       case "add-shift": go("shift", {}); break;
       case "save-shift": saveShift(); break;
-      case "delete-shift":
-        if (!confirm("Delete this shift?")) return;
-        data.shifts = data.shifts.filter(function (s) { return s.id !== view.id; });
-        save(); back(); toast("Shift deleted");
+      case "delete-shift": {
+        var gone = find(data.shifts, view.id), at = data.shifts.indexOf(gone);
+        if (!gone) return;
+        data.shifts.splice(at, 1);
+        save(); back();
+        toast("Shift deleted", function () {
+          data.shifts.splice(Math.min(at, data.shifts.length), 0, gone);
+          save(); render(); toast("Shift put back");
+        });
         break;
-      case "discard-clock":
-        if (!confirm("Throw this shift away? It won't be saved.")) return;
+      }
+      case "discard-clock": {
+        var was = data.clock;
         data.clock = null; save(); back();
+        toast("Shift thrown away", function () { data.clock = was; save(); render(); });
         break;
+      }
+      case "clock-fix": go("clockfix"); break;
+      case "save-clockfix": saveClockFix(); break;
+      case "cancel-clock": {
+        var had = data.clock;
+        data.clock = null; save(); back();
+        toast("Clock-in cancelled", function () { data.clock = had; save(); render(); });
+        break;
+      }
+      case "toast-undo": runUndo(); break;
+      case "toggle-hide": data.prefs.hide = !data.prefs.hide; save(); render(); break;
+      case "fill-last": {
+        var ls = lastShift();
+        if (!ls) return;
+        document.getElementById("f-start").value = ls.start;
+        document.getElementById("f-end").value = ls.end;
+        document.getElementById("f-break").value = ls.breakMin || 0;
+        toast("Filled in " + fmtTime(ls.start) + " to " + fmtTime(ls.end));
+        break;
+      }
+      case "copy-shift": {
+        var src = find(data.shifts, view.id);
+        if (!src) return;
+        view = null; stack = [];
+        go("shift", { draft: { date: today(), start: src.start, end: src.end, breakMin: src.breakMin || 0, rate: src.rate, extra: src.extra, note: src.note } });
+        toast("Pick the day, then save");
+        break;
+      }
       case "add-bill": go("bill", {}); break;
       case "save-bill": saveBill(); break;
-      case "delete-bill":
-        if (!confirm("Delete this bill?")) return;
-        data.bills = data.bills.filter(function (b) { return b.id !== view.id; });
-        save(); back(); toast("Bill deleted");
+      case "delete-bill": {
+        var bill = find(data.bills, view.id), bat = data.bills.indexOf(bill);
+        if (!bill) return;
+        data.bills.splice(bat, 1);
+        save(); back();
+        toast(bill.name + " deleted", function () {
+          data.bills.splice(Math.min(bat, data.bills.length), 0, bill);
+          save(); render(); toast(bill.name + " put back");
+        });
         break;
+      }
       case "money": go("money"); break;
       case "save-have": {
-        var v = val("f-have");
-        if (v === "" || isNaN(Number(v))) { toast("Type how much money you have, even if it's 0."); return; }
-        data.moneyNow = P.round2(Number(v));
+        var v = amount(val("f-have"));
+        if (!isFinite(v)) { toast("Type how much money you have, even if it's 0."); return; }
+        data.moneyNow = P.round2(v);
         data.moneyNowAt = today();
         save();
         if (view && view.name === "money") back(); else render();
@@ -1028,6 +1173,8 @@
       el.value = "";
       return;
     }
+    if (el.dataset && el.dataset.change === "clock-format") { data.prefs.clock = el.value; save(); render(); toast("Times now look like " + fmtTime("17:30")); return; }
+    if (el.dataset && el.dataset.change === "hide") { data.prefs.hide = el.checked; save(); return; }
     if (el.dataset && el.dataset.change === "bill-repeat") {
       var w = document.getElementById("bill-when");
       if (w) w.innerHTML = billWhen(el.value, { day: Number(val("f-bday")) || P.parse(today()).getDate(), date: val("f-bdate") || today() });
@@ -1037,6 +1184,8 @@
   setInterval(function () {
     var el = document.getElementById("clock-time");
     if (el && data.clock) el.textContent = clockText();
+    var wl = document.getElementById("week-line");
+    if (wl && data.clock) wl.outerHTML = weekLine();
   }, 20000);
   // A new day changes "today" everywhere, so draw again when the app comes back to the front.
   document.addEventListener("visibilitychange", function () {
