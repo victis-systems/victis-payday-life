@@ -12,6 +12,7 @@ const root = path.resolve(__dirname, "..");
 
 function open(seed, opts) {
   opts = opts || {};
+  // A fresh start with a pending delete left over: it is tried again right away.
   let html = fs.readFileSync(path.join(root, "index.html"), "utf8");
   const pay = fs.readFileSync(path.join(root, "pay.js"), "utf8");
   html = html.replace('<script src="pay.js"></script>', () => "<script>" + pay + "</script>");
@@ -528,4 +529,123 @@ test("the widget's Clock in button clocks in, and a still-on-the-clock reminder 
   await tick();
   assert.match(app.text(), /Clocked out/);
   app.close();
+});
+
+// ---- Help teach the Victis AI: off by default, teach only while on, and turning it off deletes what was taught ----
+
+function fakePhotoPipeline(app) {
+  const w = app.w;
+  w.Image = class { set src(v) { this.naturalWidth = 10; this.naturalHeight = 10; setTimeout(() => this.onload(), 0); } };
+  w.HTMLCanvasElement.prototype.getContext = () => ({ drawImage() {} });
+  w.HTMLCanvasElement.prototype.toDataURL = () => "data:image/jpeg;base64,QUJD";
+}
+async function pickStub(app) {
+  const input = app.d.getElementById("f-stub");
+  Object.defineProperty(input, "files", { value: [new app.w.File(["x"], "stub.jpg", { type: "image/jpeg" })], configurable: true });
+  input.dispatchEvent(new app.w.Event("change", { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+}
+function fakeBrain(app) {
+  const calls = [];
+  app.w.fetch = (url, opts) => {
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    calls.push({ method: opts.method, path: url.replace("https://systems-api.victis.systems/api", ""), auth: opts.headers.Authorization || "", body });
+    const reply = (status, b) => Promise.resolve({ status, text: () => Promise.resolve(JSON.stringify(b)) });
+    if (url.endsWith("/ai/payday.paystub")) {
+      return reply(200, Object.assign({ ok: true, reply: "Looks right.", balance: 1000 },
+        body.teach ? { taught: true, free: true, teachGift: { given: true, creditsLeft: 200000, centsLeft: 2, givenNow: true } } : {}));
+    }
+    if (url.endsWith("/ai/teach") && opts.method === "DELETE") return reply(200, { deleted: 1 });
+    return reply(404, {});
+  };
+  return calls;
+}
+
+test("Help teach the Victis AI is off by default, and the paystub check sends teach only while it is on", async () => {
+  const app = open();
+  setUp(app);
+  const seed = app.stored();
+  seed.ai = { key: "k_test", balance: 500000 };
+  app.close();
+
+  const off = open(seed);
+  fakePhotoPipeline(off);
+  const calls = fakeBrain(off);
+  off.click("[data-tab=settings]");
+  assert.equal(off.d.getElementById("f-teach").checked, false);
+  assert.match(off.text(), /Off unless you turn it on\./);
+  off.click("[data-tab=home]");
+  off.click("[data-check]");
+  await pickStub(off);
+  assert.match(off.text(), /Victis doesn't keep the photo or your numbers/);
+  off.click("[data-act=send-stub]");
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, "/ai/payday.paystub");
+  assert.equal("teach" in calls[0].body, false, "no teach while off");
+
+  off.click("[data-tab=settings]");
+  off.set("f-teach", true);
+  assert.equal(off.w.localStorage.getItem("victis.teachBrain"), "1");
+  off.click("[data-tab=home]");
+  off.click("[data-check]");
+  await pickStub(off);
+  assert.match(off.text(), /Help teach the Victis AI is on/);
+  off.click("[data-act=send-stub]");
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(calls[1].body.teach, true, "teach while on");
+  assert.match(off.d.getElementById("toast").textContent, /You got 3¢ of free AI, one time\./);
+  off.click("[data-tab=settings]");
+  assert.match(off.text(), /Free start left: 2¢/);
+  assert.deepEqual(off.errors, []);
+});
+
+test("turning Help teach the Victis AI off calls DELETE /api/ai/teach, and retries later when offline", async () => {
+  const app = open();
+  setUp(app);
+  const seed = app.stored();
+  seed.ai = { key: "k_test", balance: 500000 };
+  app.close();
+
+  const a = open(seed);
+  a.w.localStorage.setItem("victis.teachBrain", "1");
+  const calls = fakeBrain(a);
+  a.click("[data-tab=settings]");
+  assert.equal(a.d.getElementById("f-teach").checked, true);
+  a.set("f-teach", false);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(calls.map((c) => [c.method, c.path, c.auth]), [["DELETE", "/ai/teach", "Key k_test"]]);
+  assert.equal(a.w.localStorage.getItem("victis.teachBrain"), null);
+  assert.match(a.text(), /Turned off\. Everything this app taught the Victis AI was deleted\./);
+  assert.equal(a.w.localStorage.getItem("victis.teachForgetPending"), null);
+
+  // Offline: stays off, keeps a pending delete, and tries again on the next start.
+  a.w.localStorage.setItem("victis.teachBrain", "1");
+  a.click("[data-tab=home]");
+  a.click("[data-tab=settings]");
+  a.w.fetch = () => Promise.reject(new Error("offline"));
+  a.set("f-teach", false);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(a.w.localStorage.getItem("victis.teachForgetPending"), "1");
+  assert.match(a.text(), /deleted the next time the app is online/);
+  a.close();
+
+  // A fresh start with a pending delete left over: it is tried again right away.
+  let html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+  const pay = fs.readFileSync(path.join(root, "pay.js"), "utf8");
+  html = html.replace('<script src="pay.js"></script>', () => "<script>" + pay + "</script>");
+  const sent = [];
+  const dom = new JSDOM(html, {
+    runScripts: "dangerously", url: "http://localhost/", pretendToBeVisual: true,
+    beforeParse(w) {
+      w.localStorage.setItem("paydaylife.v1", JSON.stringify(seed));
+      w.localStorage.setItem("victis.teachForgetPending", "1");
+      w.scrollTo = () => {};
+      w.fetch = (url, opts) => { sent.push([opts.method, url.replace("https://systems-api.victis.systems/api", "")]); return Promise.resolve({ status: 200, text: () => Promise.resolve('{"deleted":0}') }); };
+    },
+  });
+  await new Promise((r) => setTimeout(r, 30));
+  assert.deepEqual(sent, [["DELETE", "/ai/teach"]]);
+  assert.equal(dom.window.localStorage.getItem("victis.teachForgetPending"), null);
+  dom.window.close();
 });
