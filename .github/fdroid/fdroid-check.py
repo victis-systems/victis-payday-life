@@ -20,11 +20,13 @@ Two levels:
 
 A repo with an Android project (an AndroidManifest.xml) must also have a LICENSE and the F-Droid listing.
 A repo without one gets those as notes, because F-Droid can't take it until it has an Android build.
+A repo with a .github/fdroid/not-for-fdroid file (one line saying why) isn't published on F-Droid, so it gets
+the LICENSE and listing as notes too. Every other rule still applies to it: no Google, no trackers, readable code.
 A Life app is a repo whose name ends in "-life". Life apps keep every byte on the phone, so the internet
-permission is FIX there, not NOTE. Google sign-in is FIX in every app: no Google at all.
-A Life app with paid AI blocks carries the marker file .github/fdroid/ai-blocks. There the internet permission
-is a NOTE, because the AI block feature is the one part that goes online, and the F-Droid description must
-carry the online disclosure (it must name the Anthropic API), or that is a FIX.
+permission is FIX there, not NOTE. The one exception is a Life app with an AI block: a
+.github/fdroid/ai-blocks file (one line naming what goes online) makes its internet permission a NOTE,
+and then its F-Droid description must carry the Non-Free Network disclosure (a "NON-FREE NETWORK" section) and
+name the Anthropic API, or that is FIX. Google sign-in is FIX in every app: no Google at all.
 
 With --baseline (the workflow passes the pull request's base commit), a FIX that is already on the base
 branch is listed as "already on main" and doesn't fail the check. So a pull request fails only on problems
@@ -96,10 +98,6 @@ def find_line(text, idx):
     return text.count("\n", 0, idx) + 1
 
 
-def has_ai_blocks(root):
-    return os.path.isfile(os.path.join(root, ".github", "fdroid", "ai-blocks"))
-
-
 def scan_text(rel, text, findings, life, where="", ai_blocks=False):
     for n, line in enumerate(text.splitlines(), 1):
         line_l = line[:4000]
@@ -115,9 +113,9 @@ def scan_text(rel, text, findings, life, where="", ai_blocks=False):
             if label == SIGNIN:
                 label = SIGNIN + " (no Google at all: paid apps use the phone key, Life apps have no accounts)"
             if label.startswith("Uses the internet") and life and ai_blocks:
-                label = "Internet permission in a Life app with AI blocks (only the AI block feature may go online; check the disclosure)"
+                label = "Uses the internet for its AI block only (.github/fdroid/ai-blocks; the description must say what goes to the server)"
             elif label.startswith("Uses the internet") and life:
-                level, label = "FIX", "Internet permission in a Life app (Life apps keep everything on the phone)"
+                level, label = "FIX", "Internet permission in a Life app (Life apps keep everything on the phone, unless .github/fdroid/ai-blocks declares an AI block)"
             start = max(0, m.start() - 40)
             snippet = line_l[start:start + 120].strip()
             findings.append({"level": level, "what": label, "file": rel + where, "line": n, "text": snippet})
@@ -136,7 +134,7 @@ def check(root, name=None):
     root = os.path.abspath(root)
     name = name or os.path.basename(root)
     life = is_life(name)
-    ai_blocks = life and has_ai_blocks(root)
+    ai_blocks = os.path.isfile(os.path.join(root, ".github", "fdroid", "ai-blocks"))
     findings, files = [], 0
     has_android = False
     for dp, dns, fns in os.walk(root):
@@ -174,15 +172,19 @@ def check(root, name=None):
                     continue
                 scan_text(rel, inner, findings, life, where=" (inside APP_B64)", ai_blocks=ai_blocks)
 
-    level = "FIX" if has_android else "NOTE"
+    not_for = os.path.join(root, ".github", "fdroid", "not-for-fdroid")
+    published = not os.path.isfile(not_for)
+    level = "FIX" if has_android and published else "NOTE"
     lic = [f for f in os.listdir(root) if f.upper().startswith(("LICENSE", "COPYING"))]
     if not lic:
-        findings.append({"level": level, "what": "No LICENSE file (F-Droid needs an open-source license)", "file": "", "line": 0, "text": ""})
+        findings.append({"level": level, "what": "No LICENSE file (F-Droid needs an open-source license)" + ("" if published else " (only if it ever goes on F-Droid)"), "file": "", "line": 0, "text": ""})
     elif life:
         with open(os.path.join(root, lic[0]), encoding="utf-8", errors="replace") as fh:
             head = fh.read(3000)
-        if not re.search(r"GNU GENERAL PUBLIC LICENSE", head) or not re.search(r"Version 3", head):
-            findings.append({"level": level, "what": "Life apps are GPL-3.0, and this LICENSE isn't", "file": lic[0], "line": 0, "text": ""})
+        if re.search(r"GNU (AFFERO |LESSER )?GENERAL PUBLIC LICENSE", head):
+            findings.append({"level": level, "what": "No GPL anywhere: Life apps are Apache-2.0, and this LICENSE is GPL", "file": lic[0], "line": 0, "text": ""})
+        elif not re.search(r"Apache License", head) or not re.search(r"Version 2\.0", head):
+            findings.append({"level": level, "what": "Life apps are Apache-2.0, and this LICENSE isn't", "file": lic[0], "line": 0, "text": ""})
 
     listing = os.path.join(root, "fastlane", "metadata", "android", "en-US")
     missing = []
@@ -195,19 +197,26 @@ def check(root, name=None):
         missing.append("changelogs/<versionCode>.txt")
     if missing:
         what = "F-Droid listing incomplete in fastlane/metadata/android/en-US/: " + ", ".join(missing)
-        if not has_android:
+        if not published:
+            what += " (only if it ever goes on F-Droid)"
+        elif not has_android:
             what += " (needed once the app has an Android build)"
         findings.append({"level": level, "what": what, "file": "", "line": 0, "text": ""})
 
     if ai_blocks:
-        full = os.path.join(listing, "full_description.txt")
-        text = open(full, encoding="utf-8", errors="replace").read() if os.path.isfile(full) else ""
+        desc = os.path.join(listing, "full_description.txt")
+        text = ""
+        if os.path.isfile(desc):
+            with open(desc, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        if not re.search(r"non-free network", text, re.I):
+            findings.append({"level": "FIX", "what": "AI block declared (.github/fdroid/ai-blocks) but full_description.txt has no NON-FREE NETWORK section saying what goes to the server and what comes back",
+                             "file": "fastlane/metadata/android/en-US/full_description.txt", "line": 0, "text": ""})
         if not re.search(r"Anthropic API", text, re.I):
-            findings.append({"level": "FIX", "what": "Life app with AI blocks: the F-Droid description must say what goes online, "
-                             "what comes back, that it uses the Anthropic API and why it's online (F-DROID.md rule 5)",
+            findings.append({"level": "FIX", "what": "AI block declared (.github/fdroid/ai-blocks) but full_description.txt doesn't name the Anthropic API (F-DROID.md rule 4)",
                              "file": "fastlane/metadata/android/en-US/full_description.txt", "line": 0, "text": ""})
 
-    return {"repo": name, "life_app": life, "android": has_android, "files": files, "findings": findings}
+    return {"repo": name, "life_app": life, "android": has_android, "published": published, "files": files, "findings": findings}
 
 
 def esc(s):
@@ -246,7 +255,7 @@ def main():
         print(json.dumps(r, indent=2))
     else:
         kind = "Life app" if r["life_app"] else "app"
-        print(f"{r['repo']} ({kind}, {'Android build' if r['android'] else 'no Android build yet'}): "
+        print(f"{r['repo']} ({kind}, {'Android build' if r['android'] else 'no Android build yet'}{'' if r['published'] else ', not for F-Droid'}): "
               f"{len(fixes)} to fix" + (f", {len(old)} already on main" if baseline else "") +
               f", {len(notes)} notes ({r['files']} files checked)")
         for f in fixes + old + notes:

@@ -12,4 +12,4 @@ A free Victis Life app for Android, built for F-Droid. No account, no ads, no tr
 - **Bills before payday:** add your bills and the money you have, and see whether it covers what's due before the check lands.
 - **AI paystub check (paid, optional):** compares a photo of your paystub with what you logged. See [PRIVACY.md](PRIVACY.md) for exactly what it sends.
 
-Building: [BUILD.md](BUILD.md). License: GPL-3.0.
+Building: [BUILD.md](BUILD.md). License: Apache-2.0.
