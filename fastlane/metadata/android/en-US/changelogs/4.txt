@@ -1,0 +1,1 @@
+New switch in Settings: Help teach the Victis AI. It's off unless you turn it on, and gives 3¢ of free AI one time.
