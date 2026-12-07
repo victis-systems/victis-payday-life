@@ -13,3 +13,5 @@ A free Victis Life app for Android, built for F-Droid. No account, no ads, no tr
 - **Paystub check (free, on the phone):** pick a photo of your paystub and the phone reads it itself ([Tesseract.js](https://github.com/naptha/tesseract.js), shipped inside the app). Fix any number it misread, then see missing hours, overtime paid at the wrong rate and tips that don't match. The photo never leaves the phone and isn't kept.
 
 Building: [BUILD.md](BUILD.md). License: all rights reserved (private, not open source).
+
+Note: website only.
