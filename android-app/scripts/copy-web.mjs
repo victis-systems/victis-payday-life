@@ -8,6 +8,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const appDir = resolve(here, "..");
@@ -62,7 +63,14 @@ for (const f of ["tesseract.min.js", "worker.min.js", "tesseract-core-simd-lstm.
   if (!existsSync(join(libDir, f))) fail(`lib/${f} is missing. In the repo root run "npm ci" and then "npm run vendor".`);
 }
 cpSync(libDir, join(www, "lib"), { recursive: true });
-console.log("copy-web: copied lib/ (the paystub reader)");
+// Android's build tools unzip every .gz file in the app's assets and drop the
+// .gz from its name, so lib/eng.traineddata.gz can't be fetched inside the app.
+// Unzip the model here instead; victis-android.js sets
+// window.paydayModelUnzipped so the page asks Tesseract for lib/eng.traineddata.
+const model = gunzipSync(readFileSync(join(libDir, "eng.traineddata.gz")));
+writeFileSync(join(www, "lib", "eng.traineddata"), model);
+rmSync(join(www, "lib", "eng.traineddata.gz"));
+console.log("copy-web: copied lib/ (the paystub reader; the English model unzipped, " + model.length + " bytes)");
 
 // Inject the Android glue script right after the viewport meta tag, before any
 // of the page's own scripts run.

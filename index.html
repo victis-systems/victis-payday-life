@@ -1024,7 +1024,9 @@
         workerBlobURL: false, // so the worker can find the files next to it in lib/
         corePath: libUrl(simdOk() ? "tesseract-core-simd-lstm.js" : "tesseract-core-lstm.js"),
         langPath: libUrl("").replace(/\/$/, ""),
-        gzip: true,
+        // The website reads lib/eng.traineddata.gz. Inside the Android app the model is already unzipped
+        // (Android's build tools unzip .gz assets), and its glue script sets window.paydayModelUnzipped.
+        gzip: !window.paydayModelUnzipped,
         cacheMethod: "none", // the English model is already on the phone; don't keep a second copy
         logger: function (m) {
           if (m && m.status === "recognizing text" && still()) show("Reading… " + Math.round((m.progress || 0) * 100) + "%");

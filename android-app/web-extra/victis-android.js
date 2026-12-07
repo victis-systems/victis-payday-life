@@ -14,9 +14,17 @@
  * 6. Voice entry through the phone's own on-device speech recogniser.
  * 7. Unsaved typing survives Android closing the app in the background.
  * 8. TalkBack names for buttons that show only a symbol.
+ * 9. The paystub reader's English model is unzipped inside the app.
  */
 (function () {
   "use strict";
+
+  // ---- 9. The paystub reader's English model is unzipped in the app ----------
+  // Android's build tools unzip any .gz file in the app's assets and drop the
+  // .gz, so a request for lib/eng.traineddata.gz would find nothing. copy-web.mjs
+  // unzips the model into www/lib/eng.traineddata itself, and this tells the page
+  // to ask Tesseract for that file (gzip: false). The website keeps the .gz.
+  window.paydayModelUnzipped = true;
 
   // ---- 1. Local copies of cdnjs libraries ----------------------------------
   var CDN = "https://cdnjs.cloudflare.com/ajax/libs/";
