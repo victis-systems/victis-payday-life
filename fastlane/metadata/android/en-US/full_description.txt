@@ -1,6 +1,6 @@
 Payday Life is for people paid by the hour or in tips. Log your shifts, breaks, overtime and tips, and it shows what your next paycheck should be, and which bills land before it. Will you make rent? It tells you before payday, not after.
 
-It's free, it needs no account, and everything except the optional paystub check works with no internet.
+It's free, it needs no account, and everything works with no internet.
 
 WHAT YOU DO IN IT
 
@@ -10,32 +10,21 @@ WHAT YOU DO IN IT
 • See your next paycheck before taxes and about what you'll take home. When the pay period isn't over yet, it adds your usual hours.
 • Add rent, your phone, the car payment and any bill with a due date. Payday Life shows which ones come before payday and whether the money you have covers them.
 • Type in what actually came on each check, and it learns how much is taken out.
+• Check your paystub: pick a photo of it, and your phone reads the numbers itself. Fix any it misread, and see missing hours, overtime paid at the wrong rate, or tips that didn't make it onto the check. The photo never leaves your phone and isn't kept.
 • A home-screen widget shows your next payday, this week's hours and a Clock in button.
 • Optional reminders on payday, the day before a bill is due, and if you forget to clock out. They come from your phone, with no internet.
 • Save a backup file, or save your shifts as a spreadsheet.
 
 NO TRACKING
 
-There's no account, no ads and no analytics. Your shifts, tips, bills and paychecks stay on your phone. Victis can't see them, and no one else can either.
-
-THE ONE PART THAT GOES ONLINE: THE AI PAYSTUB CHECK
-
-Payday Life can compare a photo of your paystub with the hours you logged, to find missing hours, overtime paid at the wrong rate, or tips that didn't make it onto the check. This is optional, it costs AI blocks, and it's the only part of the app that uses the internet. Nothing is sent until you pick a photo and press Check it.
-
-• What goes to the server: the paystub photo you pick (shrunk on your phone first), and what you logged for that one pay period: the dates, your hours and overtime hours for each shift, your hourly pay, overtime rule, extra pay, card tips, the total before taxes, and the take-home amount if you typed it in. The app reminds you to crop out your Social Security number and bank account first.
-• Where it goes: the Victis AI server, which uses the Anthropic API to read the paystub. It never keeps the photo. To count your AI blocks, it keeps an anonymous key id, the feature name and the time.
-• Help teach the Victis AI: a switch in Settings, off by default. Only if you turn it on, your numbers and the answer are kept for up to a year under an anonymous id to make the AI better, and you get 3¢ of free AI one time. Turning it off deletes them.
-• What comes back: a short answer about whether the paystub matches what you logged, and your AI balance.
-• Why it's online: the AI behind it took 1.5 years to develop, and keeping it on the server stops it being copied.
-
-F-Droid lists this as a Non-Free Network Service. Everything else in Payday Life is free and works without it.
+There's no account, no ads and no analytics, and the app doesn't ask for internet access at all. Your shifts, tips, bills, paychecks and paystub photos stay on your phone. Victis can't see them, and no one else can either.
 
 WHAT MAKES IT DIFFERENT
 
-Based on a search of F-Droid's public library on 12/4/2026, we found no other app that puts your pay and your bills together. Time trackers like Working Time Account and Track Work Time stop at hours, and subscription trackers like Subz track what you pay, not when you get paid. Payday Life joins shifts, tips and overtime with your bill due dates, so you can see before payday whether the money will be there. It uses no Google services, has no account and no tracking, and runs nothing in the background. Reminders, if you turn them on, use one alarm for the next one, so it doesn't drain your battery.
+Based on a search of F-Droid's public library on 12/4/2026, we found no other app that puts your pay and your bills together. Time trackers like Working Time Account and Track Work Time stop at hours, and subscription trackers like Subz track what you pay, not when you get paid. Payday Life joins shifts, tips and overtime with your bill due dates, so you can see before payday whether the money will be there. It uses no Google services, has no account and no tracking, doesn't ask for internet access, and runs nothing in the background. Reminders, if you turn them on, use one alarm for the next one, so it doesn't drain your battery.
 
 FREE
 
-Payday Life is free. Only the optional AI paystub check costs AI blocks.
+Payday Life is free, all of it. Nothing in it costs money.
 
 Paychecks and take-home pay are estimates from what you log. Your real paystub is what counts. Payday Life isn't financial, legal or tax advice.

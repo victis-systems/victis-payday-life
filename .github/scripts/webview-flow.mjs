@@ -151,8 +151,34 @@ try {
     await expectText("shift put back by Undo", "9:00 AM to 5:30 PM");
     console.log("ok   delete and undo");
     await click("[data-check]");
-    await expectText("paycheck screen", "Before taxes", "$169", "Check my paystub with AI");
+    await expectText("paycheck screen", "Before taxes", "$169", "Check my paystub");
     await shot("04-paycheck");
+
+    // The paystub check: the app's own Tesseract (lib/) reads a picture inside the WebView, with the
+    // emulator offline. The picture is drawn here and handed to the photo picker like a real photo.
+    await click('[data-act="stub-start"]');
+    await expectText("paystub check", "Pick the photo", "Type the numbers in myself");
+    await js(`new Promise(function (resolve) {
+      var lines = ["MAPLE STREET DINER LLC", "Pay Date: 11/27/2026", "Regular 18.00 8.00 144.00", "Gross Pay 169.00", "Net Pay 143.65"];
+      var cv = document.createElement("canvas"); cv.width = 1200; cv.height = 120 + lines.length * 70;
+      var c = cv.getContext("2d"); c.fillStyle = "#fff"; c.fillRect(0, 0, cv.width, cv.height);
+      c.fillStyle = "#111"; c.font = "40px sans-serif";
+      lines.forEach(function (l, i) { c.fillText(l, 40, 90 + i * 70); });
+      cv.toBlob(function (b) {
+        var dt = new DataTransfer(); dt.items.add(new File([b], "stub.png", { type: "image/png" }));
+        var input = document.getElementById("f-stub"); input.files = dt.files;
+        input.dispatchEvent(new Event("change", { bubbles: true })); resolve(true);
+      }, "image/png");
+    })`);
+    let read = "";
+    for (let i = 0; i < 180 && !/found these on your paystub|couldn't find the numbers/.test(read); i++) { await sleep(500); read = await text(); }
+    await shot("04b-paystub-read");
+    if (!/found these on your paystub/.test(read)) throw new Error("the paystub reader didn't read the picture: " + read.slice(0, 400));
+    const got = await js(`[document.getElementById("s-gross").value, document.getElementById("s-net").value, document.getElementById("s-reghours").value].join(" ")`);
+    if (got !== "169 143.65 8") throw new Error("the paystub reader read the wrong numbers: " + got);
+    console.log("ok   paystub read on the phone, offline: " + got);
+    await click('[data-act="back"]');
+    await expectText("back on the paycheck", "Before taxes", "Check my paystub");
 
     await click('[data-tab="bills"]');
     await click("[data-paid]");
@@ -166,7 +192,7 @@ try {
     await sleep(2500);
     await expectText("data kept after reload", "Next payday", "$143.65");
     await click('[data-tab="settings"]');
-    await expectText("settings", "AI blocks", "Save a backup");
+    await expectText("settings", "Backup", "Save a backup");
     await click('[data-tab="bills"]');
     console.log("WebView walk-through passed.");
   }

@@ -2,8 +2,9 @@
 //
 // The repo's index.html is the source of truth and is never edited here. The
 // copy in www/ gets one extra <script> tag (victis-android.js) right after the
-// viewport tag, and the cdnjs libraries the page loads are copied in from
-// node_modules so the app needs no internet access.
+// viewport tag. pay.js, paystub.js and the paystub reader in lib/ (Tesseract,
+// copied from npm by the repo's scripts/vendor-libs.mjs) come along, so the app
+// needs no internet access.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,6 +52,17 @@ for (const f of readdirSync(repoDir)) {
   cpSync(join(repoDir, f), join(www, f));
   console.log("copy-web: also copied " + f);
 }
+
+// The paystub reader: Tesseract's page script, worker, WebAssembly core and the
+// English model, with their licenses (lib/THIRD-PARTY.md). The page loads them
+// from lib/ next to index.html, never from the internet.
+const libDir = join(repoDir, "lib");
+for (const f of ["tesseract.min.js", "worker.min.js", "tesseract-core-simd-lstm.js", "tesseract-core-simd-lstm.wasm",
+  "tesseract-core-lstm.js", "tesseract-core-lstm.wasm", "eng.traineddata.gz", "THIRD-PARTY.md"]) {
+  if (!existsSync(join(libDir, f))) fail(`lib/${f} is missing. In the repo root run "npm ci" and then "npm run vendor".`);
+}
+cpSync(libDir, join(www, "lib"), { recursive: true });
+console.log("copy-web: copied lib/ (the paystub reader)");
 
 // Inject the Android glue script right after the viewport meta tag, before any
 // of the page's own scripts run.

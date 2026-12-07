@@ -3,18 +3,19 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!--
-      Internet is used for one thing only: the paid AI paystub check, which
-      sends the paystub photo the person picks, and the hours and pay they
-      logged for that pay period, to the Victis AI server when they press
-      "Check it". Shifts, tips, paychecks and bills never leave the phone and
-      work with no connection. Links (videos) open in the phone's own browser.
+      No internet. Shifts, tips, paychecks, bills, backups and the paystub check
+      all work on the phone: the paystub check reads the photo the person picks
+      with the text reader that ships inside the app (lib/), and the photo never
+      leaves the phone. The INTERNET line below strips the permission if a
+      library (Capacitor) tries to add it. Links (videos) open in the phone's
+      own browser.
       Notifications are for the reminders the person turns on in Settings
       (payday, a bill due tomorrow, still on the clock). Android asks them
       first. Start at boot is only so those reminders still come after the
       phone restarts: Android forgets alarms then. The app asks for no other
       permissions, and needs no exact alarms, wake locks or background service.
     -->
-    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 

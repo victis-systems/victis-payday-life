@@ -1,6 +1,7 @@
 // Runs the real index.html and pay.js in jsdom (no browser, no network) and walks through the app:
 // setup, clocking in and out, a shift with tips, the money you have, a bill, the verdict, a paycheck,
-// marking the bill paid, the Back hook, backups and the CSV export guard.
+// marking the bill paid, the Back hook, backups, the CSV export guard and the paystub check (with the photo
+// reader stubbed). Nothing may call fetch or XMLHttpRequest: the app makes no network requests.
 //   npm test
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -14,8 +15,7 @@ function open(seed, opts) {
   opts = opts || {};
   // A fresh start with a pending delete left over: it is tried again right away.
   let html = fs.readFileSync(path.join(root, "index.html"), "utf8");
-  const pay = fs.readFileSync(path.join(root, "pay.js"), "utf8");
-  html = html.replace('<script src="pay.js"></script>', () => "<script>" + pay + "</script>");
+  html = inline(html);
   const errors = [];
   const native = [];
   native.pending = opts.action || null;
@@ -30,6 +30,7 @@ function open(seed, opts) {
       w.confirm = () => true;
       w.scrollTo = () => {};
       w.fetch = (url, opts) => { sent.push({ url, opts }); return Promise.reject(new Error("offline")); };
+      w.XMLHttpRequest = class { open(method, url) { sent.push({ url, opts: { method } }); } send() {} setRequestHeader() {} };
       w.URL.createObjectURL = (blob) => { downloads.push(blob); return "blob:x"; };
       w.URL.revokeObjectURL = () => {};
       w.addEventListener("error", (e) => errors.push(e.message));
@@ -58,6 +59,17 @@ function open(seed, opts) {
     close() { w.close(); },
   };
   return api;
+}
+
+// The page loads pay.js and paystub.js with <script src>; jsdom gets them inline.
+function inline(html) {
+  for (const f of ["pay.js", "paystub.js"]) {
+    const code = fs.readFileSync(path.join(root, f), "utf8");
+    const tag = '<script src="' + f + '"></script>';
+    assert.ok(html.includes(tag), "index.html loads " + f);
+    html = html.replace(tag, () => "<script>" + code + "</script>");
+  }
+  return html;
 }
 
 // jsdom's Blob has no text(), so read it the old way.
@@ -139,7 +151,7 @@ test("walks through setup, a shift, a bill and a paycheck", () => {
   assert.equal(app.stored().moneyNow, 500);
 
   assert.deepEqual(app.errors, []);
-  assert.equal(app.sent.length, 0, "nothing goes online without the paystub check");
+  assert.equal(app.sent.length, 0, "nothing goes online");
   app.close();
 });
 
@@ -193,12 +205,13 @@ test("the CSV export stops a note from running as a spreadsheet formula", async 
   app.close();
 });
 
-test("the paystub check asks for AI blocks before sending anything", () => {
+test("the paycheck screen offers the paystub check, which needs no internet", () => {
   const app = open();
   setUp(app);
   app.click("[data-check]");
-  assert.match(app.text(), /Check my paystub with AI/);
-  assert.match(app.text(), /one part of Payday Life that uses the internet/);
+  assert.match(app.text(), /Check my paystub/);
+  assert.match(app.text(), /Your phone reads the photo itself\. Nothing leaves your phone\./);
+  assert.doesNotMatch(app.text(), /\bAI\b|blocks|internet/i);
   assert.equal(app.sent.length, 0);
   app.close();
 });
@@ -222,26 +235,6 @@ test("a backup restores everything", async () => {
   fresh.click("[data-tab=shifts]");
   assert.match(fresh.text(), /9:00 AM to 1:00 PM/);
   fresh.close();
-});
-
-test("a block code makes an AI key, then adds the credits", async () => {
-  const app = open();
-  setUp(app);
-  const calls = [];
-  app.w.fetch = (url, opts) => {
-    calls.push([opts.method, url.replace("https://systems-api.victis.systems/api", ""), opts.headers.Authorization || ""]);
-    const reply = (status, body) => Promise.resolve({ status, text: () => Promise.resolve(JSON.stringify(body)) });
-    if (url.endsWith("/key")) return reply(201, { key: "k_test", balance: 0 });
-    if (url.endsWith("/wallet/redeem")) return reply(200, { balance: 500000 });
-    return reply(404, {});
-  };
-  app.click("[data-tab=settings]");
-  app.set("f-code", "VB-TEST-TEST-TEST-TEST");
-  app.click("[data-act=redeem]");
-  await new Promise((r) => setTimeout(r, 50));
-  assert.deepEqual(calls, [["POST", "/key", ""], ["POST", "/wallet/redeem", "Key k_test"]]);
-  assert.equal(app.stored().ai.key, "k_test");
-  assert.match(app.text(), /AI balance 500,000 credits/);
 });
 
 // ---- What people ask for in other F-Droid shift and money apps --------------------------------------------
@@ -531,121 +524,214 @@ test("the widget's Clock in button clocks in, and a still-on-the-clock reminder 
   app.close();
 });
 
-// ---- Help teach the Victis AI: off by default, teach only while on, and turning it off deletes what was taught ----
+// ---- The paystub check: the phone reads the photo (Tesseract, stubbed here), then compares ----------------
 
 function fakePhotoPipeline(app) {
   const w = app.w;
-  w.Image = class { set src(v) { this.naturalWidth = 10; this.naturalHeight = 10; setTimeout(() => this.onload(), 0); } };
-  w.HTMLCanvasElement.prototype.getContext = () => ({ drawImage() {} });
-  w.HTMLCanvasElement.prototype.toDataURL = () => "data:image/jpeg;base64,QUJD";
+  w.Image = class { set src(v) { this.naturalWidth = 1200; this.naturalHeight = 1600; setTimeout(() => this.onload(), 0); } };
+  w.HTMLCanvasElement.prototype.getContext = () => ({ fillRect() {}, drawImage() {} });
+  w.HTMLCanvasElement.prototype.toDataURL = () => { throw new Error("the photo should not be turned into a data URL"); };
+}
+// A stand-in for lib/tesseract.min.js: records how the reader was set up and gives back `text`.
+function fakeReader(app, text, opts) {
+  opts = opts || {};
+  const r = { made: [], terminated: 0, images: [] };
+  app.w.Tesseract = {
+    createWorker: async (lang, oem, options) => {
+      r.made.push({ lang, oem, options });
+      return {
+        recognize: (img) => {
+          r.images.push(img);
+          options.logger({ status: "recognizing text", progress: 0.5 });
+          return opts.hang ? new Promise(() => {}) : Promise.resolve({ data: { text } });
+        },
+        terminate: () => { r.terminated++; return Promise.resolve(); },
+      };
+    },
+  };
+  return r;
 }
 async function pickStub(app) {
   const input = app.d.getElementById("f-stub");
+  assert.ok(input, "missing the photo picker");
   Object.defineProperty(input, "files", { value: [new app.w.File(["x"], "stub.jpg", { type: "image/jpeg" })], configurable: true });
   input.dispatchEvent(new app.w.Event("change", { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 20));
+  await new Promise((r) => setTimeout(r, 60));
 }
-function fakeBrain(app) {
-  const calls = [];
-  app.w.fetch = (url, opts) => {
-    const body = opts.body ? JSON.parse(opts.body) : null;
-    calls.push({ method: opts.method, path: url.replace("https://systems-api.victis.systems/api", ""), auth: opts.headers.Authorization || "", body });
-    const reply = (status, b) => Promise.resolve({ status, text: () => Promise.resolve(JSON.stringify(b)) });
-    if (url.endsWith("/ai/payday.paystub")) {
-      return reply(200, Object.assign({ ok: true, reply: "Looks right.", balance: 1000 },
-        body.teach ? { taught: true, free: true, teachGift: { given: true, creditsLeft: 200000, centsLeft: 2, givenNow: true } } : {}));
-    }
-    if (url.endsWith("/ai/teach") && opts.method === "DELETE") return reply(200, { deleted: 1 });
-    return reply(404, {});
-  };
-  return calls;
+// The pay period of the next paycheck, as the app works it out.
+function nextPeriod(app) {
+  const P = app.w.PayMath, s = P.normalize(app.stored().settings);
+  return P.periodPaidOnOrAfter(s, P.today());
 }
+function fmt(ymd) { const [y, m, d] = ymd.split("-"); return m + "/" + d + "/" + y; }
 
-test("Help teach the Victis AI is off by default, and the paystub check sends teach only while it is on", async () => {
+test("the paystub check reads the photo on the phone, lets the numbers be fixed, and points out what doesn't match", async () => {
   const app = open();
+  const P = app.w.PayMath, t = P.today();
   setUp(app);
-  const seed = app.stored();
-  seed.ai = { key: "k_test", balance: 500000 };
+  addShift(app, t, "09:00", "17:30", { "f-break": "30", "f-card": "25" });
+  addShift(app, P.addDays(t, -1), "09:00", "17:00");
+  const p = nextPeriod(app);
+  fakePhotoPipeline(app);
+  // OCR-ish text: a stray O for 0 and a missing space. 12 hours paid, 16 logged.
+  const reader = fakeReader(app, [
+    "SUNNY CAFE LLC   Earnings Statement",
+    "Pay Period: " + fmt(p.start) + " - " + fmt(p.end) + "   Pay Date: " + fmt(p.payday),
+    "Description Rate Hours Current YTD",
+    "Regular 18.0O 12.00 216.00 4,320.00",
+    "GrossPay 216.00 4,320.00",
+    "Federal Income Tax -20.00",
+    "Net Pay 180.00",
+  ].join("\n"));
+
+  app.click("[data-tab=home]");
+  app.click("[data-check]");
+  app.click("[data-act=stub-start]");
+  assert.match(app.text(), /Pick the photo/);
+  assert.match(app.text(), /The photo never leaves your phone/);
+  await pickStub(app);
+
+  // The reader was set up with files from the app's own lib/ folder only.
+  assert.equal(reader.made.length, 1);
+  const o = reader.made[0].options;
+  assert.equal(reader.made[0].lang, "eng");
+  assert.equal(o.workerPath, "http://localhost/lib/worker.min.js");
+  assert.match(o.corePath, /^http:\/\/localhost\/lib\/tesseract-core-(simd-)?lstm\.js$/);
+  assert.equal(o.langPath, "http://localhost/lib");
+  assert.equal(o.workerBlobURL, false);
+  assert.equal(o.cacheMethod, "none");
+  assert.equal(reader.images[0].tagName, "CANVAS", "the photo goes to the reader as a picture, not a file name or URL");
+  assert.equal(reader.terminated, 1, "the reader is stopped once it's done");
+
+  // Every number found is in a box that can be fixed.
+  assert.match(app.text(), /Your phone found these on your paystub/);
+  assert.equal(app.d.getElementById("s-start").value, p.start);
+  assert.equal(app.d.getElementById("s-end").value, p.end);
+  assert.equal(app.d.getElementById("s-reghours").value, "12");
+  assert.equal(app.d.getElementById("s-regrate").value, "18");
+  assert.equal(app.d.getElementById("s-gross").value, "216");
+  assert.equal(app.d.getElementById("s-net").value, "180");
+  assert.equal(app.d.getElementById("s-tips").value, "");
+  app.set("s-net", "185,00");
+  app.click("[data-act=stub-compare]");
+
+  assert.match(app.text(), /Some things don't match/);
+  assert.match(app.text(), /The paystub shows 12 hours\. You logged 16 hours\. That's 4 hours missing, worth about \$72/);
+  assert.match(app.text(), /No tips were found on the paystub\. You logged \$25 in card tips/);
+  assert.match(app.text(), /Before taxes, the paystub says \$216\. From what you logged it should be about \$313\./);
+  assert.match(app.text(), /your state's labor office has the final word/);
+  const rec = app.stored().checks[p.payday];
+  assert.equal(rec.stubNumbers.net, 185);
+  assert.equal(rec.stubNumbers.regHours, 12);
+  assert.equal(rec.stubProblems, 2);
+  assert.match(rec.stubReply, /4 hours missing/);
+  assert.ok(!/data:image|base64/.test(app.w.localStorage.getItem("paydaylife.v1")), "the photo isn't kept");
+
+  // A number can be fixed and compared again.
+  app.click("[data-act=stub-edit]");
+  app.set("s-reghours", "16");
+  app.set("s-gross", "313");
+  app.set("s-tips", "25");
+  app.click("[data-act=stub-compare]");
+  assert.match(app.text(), /Everything Payday Life could check matches what you logged/);
+  app.click("[data-act=back]");
+  assert.match(app.text(), /Last check, .*Everything Payday Life could check matches/);
+  assert.equal(app.sent.length, 0, "no fetch or XMLHttpRequest");
+  assert.deepEqual(app.errors, []);
   app.close();
-
-  const off = open(seed);
-  fakePhotoPipeline(off);
-  const calls = fakeBrain(off);
-  off.click("[data-tab=settings]");
-  assert.equal(off.d.getElementById("f-teach").checked, false);
-  assert.match(off.text(), /Off unless you turn it on\./);
-  off.click("[data-tab=home]");
-  off.click("[data-check]");
-  await pickStub(off);
-  assert.match(off.text(), /Victis doesn't keep the photo or your numbers/);
-  off.click("[data-act=send-stub]");
-  await new Promise((r) => setTimeout(r, 30));
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].path, "/ai/payday.paystub");
-  assert.equal("teach" in calls[0].body, false, "no teach while off");
-
-  off.click("[data-tab=settings]");
-  off.set("f-teach", true);
-  assert.equal(off.w.localStorage.getItem("victis.teachBrain"), "1");
-  off.click("[data-tab=home]");
-  off.click("[data-check]");
-  await pickStub(off);
-  assert.match(off.text(), /Help teach the Victis AI is on/);
-  off.click("[data-act=send-stub]");
-  await new Promise((r) => setTimeout(r, 30));
-  assert.equal(calls[1].body.teach, true, "teach while on");
-  assert.match(off.d.getElementById("toast").textContent, /You got 3¢ of free AI, one time\./);
-  off.click("[data-tab=settings]");
-  assert.match(off.text(), /Free start left: 2¢/);
-  assert.deepEqual(off.errors, []);
 });
 
-test("turning Help teach the Victis AI off calls DELETE /api/ai/teach, and retries later when offline", async () => {
+test("a photo the phone can't read offers to type the numbers in, and typing works without a photo", async () => {
+  const app = open();
+  const P = app.w.PayMath, t = P.today();
+  setUp(app);
+  addShift(app, t, "08:00", "20:00");
+  fakePhotoPipeline(app);
+  fakeReader(app, "~~ ‘ blurry ..\n,, ::");
+  app.click("[data-tab=home]");
+  app.click("[data-check]");
+  app.click("[data-act=stub-start]");
+  await pickStub(app);
+  assert.match(app.text(), /Your phone couldn't find the numbers in that photo/);
+  assert.equal(app.d.getElementById("s-reghours").value, "");
+  app.click("[data-act=back]");
+
+  app.click("[data-act=stub-start]");
+  app.click("[data-act=stub-type]");
+  assert.match(app.text(), /Type what your paystub says/);
+  assert.equal(app.d.querySelector("[data-act=pick-stub]"), null, "no photo needed");
+  app.set("s-reghours", "twelve");
+  app.click("[data-act=stub-compare]");
+  assert.match(app.text(), /Check the number in regular hours/);
+  assert.equal(app.d.getElementById("s-reghours").value, "twelve", "what was typed stays, so it can be fixed");
+  // 12 hours on one day, weekly overtime only: no overtime. Paid at a lower rate.
+  app.set("s-reghours", "12");
+  app.set("s-regrate", "17.50");
+  app.click("[data-act=stub-compare]");
+  assert.match(app.text(), /The paystub pays \$17\.50 an hour\. Payday Life has \$18 an hour/);
+  assert.match(app.text(), /Hours match: 12 hours/);
+  assert.equal(app.sent.length, 0);
+  assert.deepEqual(app.errors, []);
+  app.close();
+});
+
+test("Back while a photo is being read stops the reader", async () => {
+  const app = open();
+  setUp(app);
+  fakePhotoPipeline(app);
+  const reader = fakeReader(app, "", { hang: true });
+  app.click("[data-check]");
+  app.click("[data-act=stub-start]");
+  await pickStub(app);
+  assert.match(app.text(), /Reading your paystub/);
+  assert.match(app.d.getElementById("stub-progress").textContent, /Reading… 50%/);
+  assert.equal(app.w.paydayLifeBack(), true);
+  assert.equal(reader.terminated, 1);
+  assert.match(app.text(), /Paycheck for/);
+  app.close();
+});
+
+test("the reader's script is loaded from the app's own lib/ folder, never from the internet", async () => {
+  const app = open();
+  setUp(app);
+  fakePhotoPipeline(app);
+  app.click("[data-check]");
+  app.click("[data-act=stub-start]");
+  await pickStub(app);
+  const scripts = [...app.d.querySelectorAll("script[src]")].map((s) => s.src);
+  assert.deepEqual(scripts, ["http://localhost/lib/tesseract.min.js"]);
+  assert.equal(app.sent.length, 0);
+  app.close();
+});
+
+test("data saved by the old version with an AI key still loads, and the key is dropped", async () => {
   const app = open();
   setUp(app);
   const seed = app.stored();
-  seed.ai = { key: "k_test", balance: 500000 };
   app.close();
+  seed.ai = { key: "k_old", balance: 500000, gift: { given: true, creditsLeft: 1, centsLeft: 0 } };
+  seed.checks = { [seed.settings.payday]: { stubReply: "Looks right.", stubAt: Date.now() } };
+  const old = open(seed);
+  old.w.localStorage.setItem("victis.teachBrain", "1");
+  assert.match(old.text(), /Next payday/);
+  old.click("[data-check]");
+  assert.match(old.text(), /Last check, .*Looks right\./);
+  old.click("[data-tab=settings]");
+  assert.doesNotMatch(old.text(), /\bAI\b|block code|Help teach/);
+  assert.equal(old.d.querySelector("[data-act=forget-key]"), null);
+  old.click("[data-act=export]");
+  const backup = JSON.parse(await blobText(old, old.downloads[0]));
+  assert.equal("ai" in backup, false);
+  old.set("f-hide", true);
+  assert.equal("ai" in old.stored(), false, "gone after the next save");
+  assert.equal(old.sent.length, 0);
+  assert.deepEqual(old.errors, []);
+  old.close();
+});
 
-  const a = open(seed);
-  a.w.localStorage.setItem("victis.teachBrain", "1");
-  const calls = fakeBrain(a);
-  a.click("[data-tab=settings]");
-  assert.equal(a.d.getElementById("f-teach").checked, true);
-  a.set("f-teach", false);
-  await new Promise((r) => setTimeout(r, 30));
-  assert.deepEqual(calls.map((c) => [c.method, c.path, c.auth]), [["DELETE", "/ai/teach", "Key k_test"]]);
-  assert.equal(a.w.localStorage.getItem("victis.teachBrain"), null);
-  assert.match(a.text(), /Turned off\. Everything this app taught the Victis AI was deleted\./);
-  assert.equal(a.w.localStorage.getItem("victis.teachForgetPending"), null);
-
-  // Offline: stays off, keeps a pending delete, and tries again on the next start.
-  a.w.localStorage.setItem("victis.teachBrain", "1");
-  a.click("[data-tab=home]");
-  a.click("[data-tab=settings]");
-  a.w.fetch = () => Promise.reject(new Error("offline"));
-  a.set("f-teach", false);
-  await new Promise((r) => setTimeout(r, 30));
-  assert.equal(a.w.localStorage.getItem("victis.teachForgetPending"), "1");
-  assert.match(a.text(), /deleted the next time the app is online/);
-  a.close();
-
-  // A fresh start with a pending delete left over: it is tried again right away.
-  let html = fs.readFileSync(path.join(root, "index.html"), "utf8");
-  const pay = fs.readFileSync(path.join(root, "pay.js"), "utf8");
-  html = html.replace('<script src="pay.js"></script>', () => "<script>" + pay + "</script>");
-  const sent = [];
-  const dom = new JSDOM(html, {
-    runScripts: "dangerously", url: "http://localhost/", pretendToBeVisual: true,
-    beforeParse(w) {
-      w.localStorage.setItem("paydaylife.v1", JSON.stringify(seed));
-      w.localStorage.setItem("victis.teachForgetPending", "1");
-      w.scrollTo = () => {};
-      w.fetch = (url, opts) => { sent.push([opts.method, url.replace("https://systems-api.victis.systems/api", "")]); return Promise.resolve({ status: 200, text: () => Promise.resolve('{"deleted":0}') }); };
-    },
-  });
-  await new Promise((r) => setTimeout(r, 30));
-  assert.deepEqual(sent, [["DELETE", "/ai/teach"]]);
-  assert.equal(dom.window.localStorage.getItem("victis.teachForgetPending"), null);
-  dom.window.close();
+test("the page has no network code at all", () => {
+  for (const f of ["index.html", "pay.js", "paystub.js"]) {
+    const src = fs.readFileSync(path.join(root, f), "utf8");
+    assert.doesNotMatch(src, /\bfetch\s*\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|https?:\/\/(?!www\.youtube\.com\/)[a-z]/i, f);
+  }
 });

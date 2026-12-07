@@ -1,6 +1,6 @@
 # Builds an unsigned debug APK and an unsigned release bundle of the Android
-# app, checks that the app asks only for internet (used by the paid AI
-# paystub check and nothing else), then opens the APK on a silent emulator
+# app, checks that the app asks only for notifications and start at boot (for
+# reminders) and never for internet, then opens the APK on a silent emulator
 # (no audio) to check the page loads, walks through setup, a shift, a bill and
 # the paycheck inside the real WebView, and checks Back. Nothing here signs,
 # uploads to Play, or uses any secret.
@@ -93,10 +93,10 @@ jobs:
             echo "::error::The APK asks for a permission that isn't in android-app/allowed-permissions.txt."
             exit 1
           fi
-          # Internet is allowed only because this Life app has the ai-blocks marker
-          # (see .github/fdroid/F-DROID.md, rule 4): only the paystub check uses it.
-          if grep -q "android.permission.INTERNET" permissions.txt && [ ! -f .github/fdroid/ai-blocks ]; then
-            echo "::error::The APK asks for internet access, and this app has no AI blocks."
+          # A Life app keeps everything on the phone (.github/fdroid/F-DROID.md, rule 4):
+          # no internet, not even for the paystub check, which reads the photo on the phone.
+          if grep -q "android.permission.INTERNET" permissions.txt; then
+            echo "::error::The APK asks for internet access. Payday Life must work with no internet."
             exit 1
           fi
           "$AAPT2" dump badging "$APK" | grep -E "^(package|sdkVersion|targetSdkVersion|application-label):"

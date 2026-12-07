@@ -86,7 +86,6 @@
     .error { background: var(--bad-soft); color: var(--bad); border-radius: 12px; padding: 12px; margin: 10px 0; font-weight: 600; }
     .reply { white-space: pre-wrap; }
     .back { margin: 0 0 4px -4px; }
-    .stub-img { max-width: 100%; border-radius: 12px; border: 1px solid var(--line); display: block; margin: 8px 0; }
     nav#nav { position: fixed; left: 0; right: 0; bottom: 0; background: var(--card); border-top: 1px solid var(--line); display: flex; justify-content: center; padding-bottom: env(safe-area-inset-bottom); z-index: 10; }
     nav#nav .inner { display: flex; width: 100%; max-width: 620px; }
     nav#nav button { flex: 1; min-height: 64px; background: none; border: none; font-weight: 600; font-size: 15px; color: var(--soft); border-top: 3px solid transparent; }
@@ -103,29 +102,21 @@
 <nav id="nav" aria-label="Main"></nav>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="pay.js"></script>
+<script src="paystub.js"></script>
 <script>
 /*
  * Payday Life: log shifts, breaks, overtime and tips, then see the next paycheck and which bills land before it.
- * Free and offline. Everything lives on the phone, in this app's own storage, and is never sent anywhere,
- * apart from the one paid AI paystub check the person asks for. That sends only the paystub photo they pick
- * and the hours and pay they logged for that one pay period to the Victis brain
- * (https://systems-api.victis.systems), which uses the Anthropic API, paid with AI blocks.
- * Only if the person turns on "Help teach the Victis AI" in Settings (off by default, kept on this phone under
- * victis.teachBrain) does the check carry teach: true. The server then keeps what was sent (never the photo) and the
- * answer for up to a year under an anonymous id, and gives a one-time 3¢ free start. Turning it off deletes
- * everything this app taught (DELETE /api/ai/teach).
- * The pay math lives in pay.js.
+ * Free and offline. Everything lives on the phone, in this app's own storage, and is never sent anywhere.
+ * The app makes no network requests at all.
+ * The pay math lives in pay.js. The paystub check reads a photo of the paystub on the phone (Tesseract, shipped
+ * in lib/), and paystub.js finds the numbers and compares them with what was logged.
  */
 (function () {
   "use strict";
 
   var P = window.PayMath;
   var STORE_KEY = "paydaylife.v1";
-  var BRAIN = "https://systems-api.victis.systems/api";
-  // "Help teach the Victis AI": off unless the person turns it on. Kept only on this phone, outside the backup.
-  var TEACH_KEY = "victis.teachBrain";
-  var FORGET_KEY = "victis.teachForgetPending";
-  var TEACH_THANKS = "Thanks for helping teach the Victis AI. You got 3¢ of free AI, one time.";
+  var PS = window.Paystub;
   var DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   var SCHEDULE_NAMES = { weekly: "Every week", biweekly: "Every two weeks", semimonthly: "Twice a month (1st-15th, 16th-end)", monthly: "Once a month" };
@@ -133,7 +124,7 @@
 
   // ---- Storage -------------------------------------------------------------------------------------------
   function blank() {
-    return { v: 1, settings: P.defaults(), shifts: [], bills: [], checks: {}, moneyNow: null, moneyNowAt: null, clock: null, ai: { key: null, balance: null }, prefs: { clock: "auto", hide: false }, remind: blankRemind() };
+    return { v: 1, settings: P.defaults(), shifts: [], bills: [], checks: {}, moneyNow: null, moneyNowAt: null, clock: null, prefs: { clock: "auto", hide: false }, remind: blankRemind() };
   }
   // Reminders are off until the person turns them on in Settings (Android app only).
   function blankRemind() { return { on: false, time: "09:00", payday: true, bills: true, clock: true, clockHours: 9 }; }
@@ -154,8 +145,8 @@
       payday: r.payday !== false, bills: r.bills !== false, clock: r.clock !== false,
       clockHours: [6, 8, 9, 10, 12].indexOf(Number(r.clockHours)) >= 0 ? Number(r.clockHours) : 9,
     };
-    b.ai = d.ai && typeof d.ai === "object" ? { key: d.ai.key || null, balance: typeof d.ai.balance === "number" ? d.ai.balance : null } : { key: null, balance: null };
-    if (d.ai && d.ai.gift && typeof d.ai.gift === "object") b.ai.gift = { given: !!d.ai.gift.given, creditsLeft: Number(d.ai.gift.creditsLeft) || 0, centsLeft: Number(d.ai.gift.centsLeft) || 0 };
+    // Data saved by older versions may still have an "ai" field (from a paid check that was removed).
+    // It isn't copied here, so it's gone after the next save.
     return b;
   }
   // Reads an amount the way people type it: "10.50", "10,50", "1,050", "1.050,50" or "$12".
@@ -283,7 +274,6 @@
   var view = null;      // a screen on top of the tab: { name, ... }
   var stack = [];
   var flash = null;     // { kind: "error" | "ok", text }
-  var busy = {};
   function go(name, opts) {
     if (view) stack.push(view);
     view = Object.assign({ name: name }, opts || {});
@@ -293,6 +283,7 @@
   }
   function back() {
     if (!view) return false;
+    if (view.name === "stub") stopReading();
     view = stack.pop() || null;
     flash = null;
     render();
@@ -308,7 +299,7 @@
     var app = document.getElementById("app");
     var html;
     if (!setUp() && !(view && view.name === "setup")) html = viewWelcome();
-    else if (view) html = ({ setup: viewSetup, shift: viewShiftForm, bill: viewBillForm, check: viewCheck, money: viewMoney, clockfix: viewClockFix })[view.name]();
+    else if (view) html = ({ setup: viewSetup, shift: viewShiftForm, bill: viewBillForm, check: viewCheck, stub: viewStub, money: viewMoney, clockfix: viewClockFix })[view.name]();
     else html = ({ home: viewHome, shifts: viewShifts, bills: viewBills, settings: viewSettings })[tab]();
     app.innerHTML = html;
     renderNav();
@@ -832,194 +823,225 @@
     toast("Type the amount again. If it was added to your money, change that on the Payday screen.");
   }
 
-  // ---- AI paystub check (the paid part) --------------------------------------------------------------------
-  // The person picks a photo of the paystub. It's shrunk on the phone, shown to them with everything that will
-  // be sent, and only sent when they press the button. One check uses AI blocks; the rest of the app is free.
-  var stub = null; // { payday, image (data URL), b64 }
+  // ---- Paystub check (on the phone) ----------------------------------------------------------------------
+  // The person picks a photo of their paystub. The phone reads the text itself with Tesseract, which ships
+  // inside the app in lib/ and is never downloaded. paystub.js finds the numbers, the person fixes any the
+  // phone misread, and then the numbers are compared with what they logged for that pay period. The photo is
+  // only held in memory while it's read, and is never saved or sent anywhere.
   function stubSection(p, c, rec) {
-    var html = "<h2>Check my paystub with AI</h2><div class=\"card\">";
-    var ai = data.ai;
-    html += '<p class="small" style="margin-top:0">Compare your paystub with the hours you logged. It finds missing hours, overtime paid at the wrong rate and tips that didn\'t make it onto the check.</p>' +
-      '<p class="small soft">This is the one part of Payday Life that uses the internet, and it costs AI blocks. Everything else is free and works offline.</p>';
+    var html = "<h2>Check my paystub</h2><div class=\"card\">" +
+      '<p class="small" style="margin-top:0">Compare your paystub with the hours you logged. It finds missing hours, overtime paid at the wrong rate and tips that didn\'t make it onto the check.</p>' +
+      '<p class="small soft">Your phone reads the photo itself. Nothing leaves your phone.</p>';
     if (rec.stubReply) {
       html += '<div class="notice"><b>Last check, ' + esc(fmtDate(P.ymd(new Date(rec.stubAt)))) + ':</b><div class="reply">' + esc(rec.stubReply) + "</div></div>";
     }
-    if (!stub || stub.payday !== p.payday) {
-      html += '<button class="btn wide" data-act="pick-stub">Pick a photo of the paystub</button>' +
-        '<input type="file" id="f-stub" accept="image/*" style="display:none" />';
-    } else {
-      html += '<img class="stub-img" src="' + stub.image + '" alt="The paystub photo you picked" />' +
-        '<div class="notice small"><b>What gets sent:</b> this photo, and what you logged for ' + esc(fmtShort(p.start)) + " to " + esc(fmtShort(p.end)) + ": " +
-        esc(hrs(c.hours)) + " (" + esc(hrs(c.ot)) + " overtime), your " + M(settings().rate) + " hourly pay, " + M(c.extra) + " extra pay, " + M(c.cardTips) + " card tips and " + M(c.gross) + " before taxes" +
-        (c.received != null ? ", and the " + M(c.received) + " that came" : "") + ". It goes to the Victis AI server, which uses the Anthropic API to read it. The answer comes back. " +
-        (teachOn() ? "Help teach the Victis AI is on, so your numbers and the answer are kept for up to a year to make the AI better, under an anonymous id. The photo is never kept." : "Victis doesn't keep the photo or your numbers.") +
-        "<br><b>Before you send it,</b> crop out or cover your Social Security number and bank account number. The check doesn't need them.</div>" +
-        '<div class="two"><button class="btn ghost" data-act="drop-stub">Pick another</button>' +
-        '<button class="btn primary" data-act="send-stub"' + (busy.stub ? " disabled" : "") + ">" + (busy.stub ? "Checking…" : "Check it") + "</button></div>";
-    }
-    html += '<p class="faint" style="margin-bottom:0">' + (typeof ai.balance === "number" ? esc(blocksText(ai.balance)) + ". " : "No AI blocks yet. ") +
-      (giftLeft() ? "Free start left: " + esc(String(Math.round(Number(ai.gift.centsLeft || 0) * 10) / 10)) + "¢. " : "") +
-      '<button class="link" data-tab="settings">Add AI blocks</button></p>';
+    html += '<button class="btn wide" data-act="stub-start">' + (rec.stubReply ? "Check my paystub again" : "Check my paystub") + "</button>";
     return html + "</div>";
   }
-  function blocksText(credits) { return "AI balance " + Number(credits).toLocaleString() + " credits"; }
+  function lastStubNumbers(payday) {
+    var rec = data.checks[payday];
+    return rec && rec.stubNumbers ? PS.cleanNumbers(rec.stubNumbers) : null;
+  }
+  function stubPeriod() { return P.periodPaidOnOrAfter(settings(), view.payday); }
 
-  // ---- Help teach the Victis AI (off unless turned on) ----------------------------------------------------
-  function readLocal(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-  function writeLocal(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) {} }
-  function teachOn() { return readLocal(TEACH_KEY) === "1"; }
-  /** Keeps the free start the server reports, from the wallet or an AI answer. */
-  function keepGift(g) {
-    if (!g || typeof g !== "object") return;
-    data.ai.gift = { given: !!g.given, creditsLeft: Number(g.creditsLeft) || 0, centsLeft: Number(g.centsLeft) || 0 };
-  }
-  function giftLeft() { var g = data.ai.gift; return !!(g && g.given && g.creditsLeft > 0); }
-  function giftUsedUp() { var g = data.ai.gift; return !!(g && g.given && !(g.creditsLeft > 0)); }
-  function giftHtml() {
-    if (!giftLeft()) return "";
-    return '<p class="faint">Free start left: ' + esc(String(Math.round(Number(data.ai.gift.centsLeft || 0) * 10) / 10)) + "¢</p>";
-  }
-  /** Deletes everything this app taught. Resolves true when the server confirmed it. */
-  function forgetTaught() {
-    if (!data.ai.key) { writeLocal(FORGET_KEY, null); return Promise.resolve(true); }
-    return brain("DELETE", "/ai/teach").then(function (r) {
-      if (r.status >= 200 && r.status < 300) { writeLocal(FORGET_KEY, null); return true; }
-      writeLocal(FORGET_KEY, "1");
-      return false;
-    });
-  }
-  /** A delete that couldn't reach the server last time is tried again before the next AI call and at app start. */
-  function forgetIfPending() {
-    if (readLocal(FORGET_KEY) !== "1") return Promise.resolve(true);
-    return forgetTaught();
-  }
-  function setTeach(on) {
-    if (on) {
-      writeLocal(TEACH_KEY, "1");
-      flash = { kind: "ok", place: "teach", text: "On. Thanks for helping teach the Victis AI." };
-      render();
-      return;
+  function viewStub() {
+    var p = stubPeriod();
+    var top = backBtn() + "<h1>Check my paystub</h1>" +
+      '<p class="soft">Paycheck for ' + esc(fmtDate(p.payday)) + ". Work from " + esc(fmtDate(p.start)) + " to " + esc(fmtDate(p.end)) + ".</p>";
+    var picker = '<input type="file" id="f-stub" accept="image/*" style="display:none" />';
+    if (view.step === "reading") {
+      return "<h1>Reading your paystub…</h1>" +
+        '<div class="card"><p class="big" id="stub-progress" aria-live="polite">Getting ready…</p>' +
+        '<p class="small soft">Your phone is reading the photo. It takes a few seconds, sometimes up to a minute on an older phone. Keep Payday Life open.</p>' +
+        '<button class="btn ghost wide" data-act="stub-stop">Stop</button></div>';
     }
-    writeLocal(TEACH_KEY, null);
-    if (!data.ai.key) {
-      writeLocal(FORGET_KEY, null);
-      flash = { kind: "ok", place: "teach", text: "Turned off." };
-      render();
-      return;
+    if (view.step === "numbers") return top + flashHtml() + stubForm(view.numbers || {}, view.how, view.found) +
+      '<div style="margin-top:14px"><button class="btn primary huge" data-act="stub-compare">Compare with what I logged</button></div>' +
+      (view.how === "typed" ? "" : '<div style="margin-top:10px"><button class="btn ghost wide" data-act="pick-stub">Try another photo</button></div>') + picker;
+    if (view.step === "result") {
+      var res = view.result;
+      var tags = { bad: '<span class="tag bad">Check this</span>', note: '<span class="tag">Good to know</span>', ok: '<span class="tag">Matches</span>' };
+      return backBtn() + "<h1>" + (res.problems ? "Some things don't match" : "What the paystub says") + "</h1>" +
+        '<div class="card' + (res.problems ? " bad" : "") + '"><ul class="list">' + res.findings.map(function (f) {
+          return '<li class="item"><span class="what">' + (tags[f.level] || "") + "<br>" + esc(f.text) + "</span></li>";
+        }).join("") + "</ul></div>" +
+        '<p class="faint">' + esc(PS.FINAL_WORD) + " If something is wrong, show your employer the paystub and your shifts.</p>" +
+        '<div class="two"><button class="btn ghost" data-act="stub-edit">Fix a number</button><button class="btn primary" data-act="back">Done</button></div>';
     }
-    writeLocal(FORGET_KEY, "1");
-    flash = { kind: "ok", place: "teach", text: "Turning off…" };
+    return top + flashHtml() +
+      '<div class="card"><p style="margin-top:0"><b>1.</b> Take a photo of your paystub with your camera: flat, in good light, the whole page.</p>' +
+      "<p><b>2.</b> Pick that photo here. Your phone reads the numbers itself. The photo never leaves your phone and isn't kept.</p>" +
+      '<button class="btn primary huge" data-act="pick-stub">Pick the photo</button>' + picker + "</div>" +
+      '<button class="btn wide" data-act="stub-type">Type the numbers in myself</button>';
+  }
+
+  // The numbers from the paystub, each in a box the person can fix.
+  function stubForm(n, how, found) {
+    function v(k) { return n[k] === null || n[k] === undefined ? "" : String(n[k]); }
+    function box(id, k, label, hint, date) {
+      return '<label for="' + id + '">' + label + (hint ? '<span class="hint">' + hint + "</span>" : "") + "</label>" +
+        (date ? '<input type="date" id="' + id + '" value="' + esc(v(k)) + '" />'
+          : '<input type="text" inputmode="decimal" autocomplete="off" id="' + id + '" value="' + esc(v(k)) + '" />');
+    }
+    var intro;
+    if (how === "typed") intro = '<p class="soft">Type what your paystub says. Leave a box empty if your paystub doesn\'t have it.</p>';
+    else if (how === "edit") intro = '<p class="soft">Fix any number that\'s wrong, then compare again.</p>';
+    else if (!found) intro = '<div class="error" role="alert">Your phone couldn\'t find the numbers in that photo. Try another photo, flat and in good light, or type them in below.</div>';
+    else intro = '<p class="soft">Your phone found these on your paystub. It can misread a number, so look at your paystub and fix any box that\'s wrong. Leave a box empty if your paystub doesn\'t have it.</p>';
+    return intro + '<div class="card">' +
+      '<div class="two"><div>' + box("s-start", "periodStart", "Pay period starts", "", true) + "</div><div>" + box("s-end", "periodEnd", "Pay period ends", "", true) + "</div></div>" +
+      box("s-paydate", "payDate", "Pay date", "", true) +
+      '<div class="two"><div>' + box("s-reghours", "regHours", "Regular hours") + "</div><div>" + box("s-regrate", "regRate", "Regular pay an hour") + "</div></div>" +
+      '<div class="two"><div>' + box("s-othours", "otHours", "Overtime hours", "Double time counts here too") + "</div><div>" + box("s-otrate", "otRate", "Overtime pay an hour") + "</div></div>" +
+      box("s-tips", "tips", "Tips on the check") +
+      box("s-gross", "gross", "Before taxes", "Gross pay") +
+      box("s-net", "net", "Take-home", "Net pay") + "</div>";
+  }
+  function stubNumbers(numbers, how, found) {
+    view.step = "numbers";
+    view.numbers = numbers || {};
+    view.how = how;
+    view.found = found || 0;
+    flash = null;
     render();
-    forgetTaught().then(function (ok) {
-      flash = ok ? { kind: "ok", place: "teach", text: "Turned off. Everything this app taught the Victis AI was deleted." }
-        : { kind: "error", place: "teach", text: "Turned off. Couldn't reach the Victis server just now, so what this app taught will be deleted the next time the app is online." };
-      render();
-    });
+    window.scrollTo(0, 0);
   }
-  function teachCard() {
-    return '<h2>Help teach the Victis AI</h2><div class="card">' +
-      '<label class="check" style="margin-top:0;font-weight:700;font-size:18px"><input type="checkbox" id="f-teach"' + (teachOn() ? " checked" : "") + " /> Help teach the Victis AI</label>" +
-      '<p class="small" style="margin-bottom:0">Off unless you turn it on. When it\'s on, what the paystub check sends to the AI (the hours and pay you logged for that pay period, never the photo) and the answer it gets back are kept on the Victis server for up to a year to make the AI better. They\'re kept under an anonymous id, with no name, email, phone number or time of day. The first time you use AI with this on, you get 3¢ of free AI, one time only. Turn it off any time and everything this app taught is deleted right away.</p>' +
-      (flash && tab === "settings" && flash.place === "teach" ? flashHtml() : "") + "</div>";
+  function compareStub() {
+    var bad = [];
+    function n(id, label) {
+      var t = val(id).trim();
+      if (!t) return null;
+      var x = amount(t);
+      if (!isFinite(x) || x < 0) { bad.push(label); return t; } // kept as typed, so it can be fixed
+      return x;
+    }
+    var nums = {
+      periodStart: P.isDate(val("s-start")) ? val("s-start") : null,
+      periodEnd: P.isDate(val("s-end")) ? val("s-end") : null,
+      payDate: P.isDate(val("s-paydate")) ? val("s-paydate") : null,
+      regHours: n("s-reghours", "regular hours"), regRate: n("s-regrate", "regular pay an hour"),
+      otHours: n("s-othours", "overtime hours"), otRate: n("s-otrate", "overtime pay an hour"),
+      tips: n("s-tips", "tips"), gross: n("s-gross", "before taxes"), net: n("s-net", "take-home"),
+    };
+    view.numbers = nums;
+    if (bad.length) { flash = { kind: "error", text: "Check the number in " + bad.join(", ") + ". Type only the number, like 72.5 or 1087.50." }; render(); window.scrollTo(0, 0); return; }
+    nums = PS.cleanNumbers(nums);
+    var p = stubPeriod();
+    var res = PS.compare(nums, PS.logged(settings(), data, p));
+    var rec = data.checks[p.payday] = data.checks[p.payday] || {};
+    rec.stubReply = res.text;
+    rec.stubAt = Date.now();
+    rec.stubNumbers = nums;
+    rec.stubProblems = res.problems;
+    save();
+    view.step = "result";
+    view.result = res;
+    flash = null;
+    render();
+    window.scrollTo(0, 0);
+    toast(res.problems ? "Paystub checked. Look at what doesn't match." : "Paystub checked");
   }
-  function shrinkImage(file) {
+
+  // ---- Reading the photo on the phone -----------------------------------------------------------------------
+  var reading = null; // { token, worker } while a photo is being read
+  // Every file the reader uses is in lib/, next to index.html, on the phone (or on the web version's own site).
+  function libUrl(f) { return new URL("lib/" + f, document.baseURI).href; }
+  var ocrScript = null;
+  function loadReader() {
+    if (window.Tesseract && window.Tesseract.createWorker) return Promise.resolve(window.Tesseract);
+    if (!ocrScript) {
+      ocrScript = new Promise(function (resolve, reject) {
+        var sc = document.createElement("script");
+        sc.src = libUrl("tesseract.min.js");
+        sc.onload = function () { window.Tesseract && window.Tesseract.createWorker ? resolve(window.Tesseract) : reject(new Error("no reader")); };
+        sc.onerror = function () { ocrScript = null; reject(new Error("no reader")); };
+        document.head.appendChild(sc);
+      });
+    }
+    return ocrScript;
+  }
+  // Phones with WebAssembly SIMD get the faster build; the rest get the plain one. Both ship in lib/.
+  function simdOk() {
+    try {
+      return typeof WebAssembly === "object" && WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]));
+    } catch (e) { return false; }
+  }
+  // Draws the photo at a size the reader likes: big enough for small print, small enough to be quick.
+  function photoCanvas(file) {
     return new Promise(function (resolve, reject) {
       var url = URL.createObjectURL(file);
       var img = new Image();
       img.onload = function () {
-        var max = 1600, w = img.naturalWidth, h = img.naturalHeight, k = Math.min(1, max / Math.max(w, h));
+        var w = img.naturalWidth, h = img.naturalHeight, long = Math.max(w, h);
+        var k = long > 2400 ? 2400 / long : long < 1400 ? 1400 / long : 1;
         var cv = document.createElement("canvas");
-        cv.width = Math.round(w * k); cv.height = Math.round(h * k);
-        cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+        cv.width = Math.max(1, Math.round(w * k)); cv.height = Math.max(1, Math.round(h * k));
+        var ctx = cv.getContext("2d");
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, cv.width, cv.height);
+        ctx.drawImage(img, 0, 0, cv.width, cv.height);
         URL.revokeObjectURL(url);
-        resolve(cv.toDataURL("image/jpeg", 0.82));
+        resolve(cv);
       };
-      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error("That file isn't a photo Payday Life can open.")); };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error("not a photo")); };
       img.src = url;
     });
   }
-  function brain(method, path, body, key) {
-    var headers = {};
-    var k = key || data.ai.key;
-    if (k) headers.Authorization = "Key " + k;
-    if (body !== undefined) headers["Content-Type"] = "application/json";
-    return fetch(BRAIN + path, { method: method, headers: headers, body: body === undefined ? undefined : JSON.stringify(body) })
-      .then(function (res) {
-        return res.text().then(function (t) {
-          var j = null;
-          try { j = t ? JSON.parse(t) : null; } catch (e) { j = null; }
-          return { status: res.status, body: j || {} };
-        });
-      }, function () {
-        return { status: 0, body: { error: "Couldn't reach the AI server. Check your connection." } };
-      });
+  function stopReading() {
+    if (!reading) return;
+    var w = reading.worker;
+    reading = null;
+    if (w) { try { w.terminate(); } catch (e) { /* already stopped */ } }
   }
-  function ensureKey() {
-    if (data.ai.key) return Promise.resolve(true);
-    return brain("POST", "/key").then(function (r) {
-      if (r.status === 201 && r.body.key) {
-        data.ai.key = r.body.key;
-        data.ai.balance = r.body.balance || 0;
-        save();
-        return true;
-      }
-      throw new Error(r.body.error || "Couldn't set up AI checks.");
-    });
-  }
-  function sendStub() {
-    var s = settings();
-    var p = P.periodPaidOnOrAfter(s, view.payday);
-    var c = P.paycheck(s, data, p);
-    var fail = function (t) { busy.stub = false; flash = { kind: "error", text: t }; render(); };
-    if (!stub) return;
-    var canPay = (data.ai.key && data.ai.balance > 0) || (teachOn() && !giftUsedUp());
-    if (!canPay) return fail("Add AI blocks in Settings first. The paystub check uses AI blocks." + (teachOn() ? "" : " Or turn on Help teach the Victis AI in Settings for 3¢ of free AI, one time."));
-    busy.stub = true;
+  function readStub(file) {
+    if (!view || view.name !== "stub") return;
+    stopReading();
+    var me = reading = { token: uid(), worker: null };
+    var still = function () { return reading === me && view && view.name === "stub"; };
+    view.step = "reading";
     flash = null;
     render();
-    var pays = P.shiftPay(data.shifts, s);
-    var shifts = data.shifts.filter(function (sh) { return sh.date >= p.start && sh.date <= p.end; }).map(function (sh) {
-      var x = pays[sh.id];
-      return { date: sh.date, hours: P.round2(x.hours), overtime: P.round2(x.ot), rate: x.rate, cardTips: x.cardTips, extra: x.extra };
+    window.scrollTo(0, 0);
+    var show = function (t) { var el = document.getElementById("stub-progress"); if (el) el.textContent = t; };
+    var p = stubPeriod(), L = PS.logged(settings(), data, p), canvas = null;
+    photoCanvas(file).then(function (cv) {
+      canvas = cv;
+      if (!still()) throw new Error("stopped");
+      return loadReader();
+    }).then(function (T) {
+      if (!still()) throw new Error("stopped");
+      return T.createWorker("eng", 1, {
+        workerPath: libUrl("worker.min.js"),
+        workerBlobURL: false, // so the worker can find the files next to it in lib/
+        corePath: libUrl(simdOk() ? "tesseract-core-simd-lstm.js" : "tesseract-core-lstm.js"),
+        langPath: libUrl("").replace(/\/$/, ""),
+        gzip: true,
+        cacheMethod: "none", // the English model is already on the phone; don't keep a second copy
+        logger: function (m) {
+          if (m && m.status === "recognizing text" && still()) show("Reading… " + Math.round((m.progress || 0) * 100) + "%");
+        },
+      });
+    }).then(function (worker) {
+      if (!still()) { worker.terminate(); throw new Error("stopped"); }
+      me.worker = worker;
+      show("Reading… 0%");
+      return worker.recognize(canvas).then(function (r) {
+        worker.terminate();
+        return (r && r.data && r.data.text) || "";
+      });
+    }).then(function (text) {
+      if (canvas) { canvas.width = 0; canvas.height = 0; }
+      if (!still()) return;
+      reading = null;
+      var nums = PS.read(text, { rate: L.rate, mult: L.mult });
+      stubNumbers(nums, "photo", nums.found);
+    }).catch(function (err) {
+      if (canvas) { canvas.width = 0; canvas.height = 0; }
+      if (!still()) return;
+      stopReading();
+      if (err && err.message === "not a photo") { view.step = "start"; flash = { kind: "error", text: "That file isn't a photo Payday Life can open. Pick a photo of your paystub." }; render(); return; }
+      stubNumbers({}, "photo", 0);
     });
-    var input = {
-      image: { mediaType: "image/jpeg", data: stub.b64 },
-      period: { start: p.start, end: p.end, payday: p.payday },
-      logged: {
-        hours: P.round2(c.hours), regularHours: P.round2(c.reg), overtimeHours: P.round2(c.ot), hourlyRate: s.rate, overtimeRate: P.round2(s.rate * P.ruleAt(s, c.end).mult),
-        overtimeRule: { weekly: P.ruleAt(s, c.end).weekly, daily: P.ruleAt(s, c.end).daily }, extraPay: P.round2(c.extra), cardTips: P.round2(c.cardTips), cardTipsOnCheck: s.cardTipsOnCheck,
-        gross: P.round2(c.gross), shifts: shifts,
-      },
-      received: c.received,
-    };
-    var teach = false;
-    ensureKey().then(forgetIfPending).then(function () {
-      var body = { input: input };
-      // Only when the person turned on Help teach the Victis AI. Never for any other reason.
-      teach = teachOn();
-      if (teach) body.teach = true;
-      return brain("POST", "/ai/payday.paystub", body);
-    }).then(function (r) {
-      busy.stub = false;
-      if (typeof r.body.balance === "number") data.ai.balance = r.body.balance;
-      var gift = r.body.teachGift && typeof r.body.teachGift === "object" ? r.body.teachGift : null;
-      if (gift) keepGift(gift);
-      var thanks = !!(gift && gift.givenNow === true);
-      if (r.status === 200 && r.body.ok) {
-        var rec = data.checks[p.payday] = data.checks[p.payday] || {};
-        rec.stubReply = String(r.body.reply || "");
-        rec.stubAt = Date.now();
-        stub = null;
-        save();
-        render();
-        toast(thanks ? "Paystub checked. " + TEACH_THANKS : "Paystub checked");
-        return;
-      }
-      if (thanks) toast(TEACH_THANKS);
-      save();
-      if (r.status === 402) return fail((teach && typeof r.body.error === "string" && r.body.error) || "You're out of AI credits. Add a block code in Settings.");
-      fail(r.body.reply || r.body.error || "The check didn't work. You weren't charged.");
-    }, function (err) { fail(err.message); });
   }
 
   // ---- Settings ----------------------------------------------------------------------------------------
@@ -1028,16 +1050,6 @@
     var html = "<h1>Settings</h1>";
     html += '<div class="card"><div class="spread"><span><b>My pay</b><br><span class="faint">' + M(s.rate) + " an hour · " + esc(SCHEDULE_NAMES[s.schedule]) + "</span></span>" +
       '<button class="btn" data-act="setup">Change</button></div></div>';
-    html += '<h2>AI blocks</h2><div class="card">' +
-      '<p class="small" style="margin-top:0">The paystub check is the only paid part of Payday Life. Each check uses AI blocks. Shifts, tips, paychecks and bills are free forever and never need the internet.</p>' +
-      (typeof data.ai.balance === "number" ? "<p><b>" + esc(blocksText(data.ai.balance)) + "</b></p>" : '<p class="soft small">No AI blocks added yet.</p>') +
-      giftHtml() +
-      '<label for="f-code">Add a block code</label>' +
-      '<div class="row"><input type="text" id="f-code" autocomplete="off" autocapitalize="characters" placeholder="VB-XXXX-XXXX-XXXX-XXXX" style="flex:1;min-width:200px" />' +
-      '<button class="btn primary" data-act="redeem"' + (busy.redeem ? " disabled" : "") + ">" + (busy.redeem ? "Adding…" : "Add") + "</button></div>" +
-      (data.ai.key ? '<div class="row" style="margin-top:8px"><button class="btn ghost" data-act="refresh-balance">Check balance</button></div>' : "") +
-      (flash && tab === "settings" && flash.place !== "teach" ? flashHtml() : "") + "</div>";
-    html += teachCard();
     html += '<h2>Display</h2><div class="card">' +
       '<label for="f-clockfmt" style="margin-top:0">Times</label><select id="f-clockfmt" data-change="clock-format">' +
       [["auto", "Like my phone's language"], ["12", "12-hour (5:30 PM)"], ["24", "24-hour (17:30)"]].map(function (o) {
@@ -1058,47 +1070,9 @@
     html += '<h2>About</h2><div class="card small">' +
       '<p style="margin-top:0">Payday Life is a free Victis app. No account, no ads, no tracking.</p>' +
       "<p>Your shifts, tips, bills and paychecks are kept only on this phone. Paychecks and take-home pay are estimates from what you log. Your real paystub is what counts.</p>" +
-      "<p>The paystub check sends only the photo you pick and what you logged for that pay period, and only when you press Check it. Nothing it sends is kept unless you turn on Help teach the Victis AI, and the photo is never kept.</p></div>";
-    if (data.ai.key) html += '<div style="margin-top:18px"><button class="btn danger wide" data-act="forget-key">Remove my AI key from this phone and the server</button></div>';
-    html += '<div style="margin-top:12px"><button class="btn danger wide" data-act="wipe">Delete everything</button></div>';
+      "<p>Payday Life never uses the internet. The paystub check reads your photo on this phone, and the photo isn't kept.</p></div>";
+    html += '<div style="margin-top:18px"><button class="btn danger wide" data-act="wipe">Delete everything</button></div>';
     return html;
-  }
-  function redeem(code) {
-    code = String(code || "").trim();
-    if (!code) { flash = { kind: "error", text: "Type the block code first." }; render(); return; }
-    busy.redeem = true;
-    render();
-    ensureKey().then(function () {
-      return brain("POST", "/wallet/redeem", { code: code });
-    }).then(function (r) {
-      busy.redeem = false;
-      if (r.status === 200) {
-        data.ai.balance = r.body.balance;
-        save();
-        flash = { kind: "ok", text: "Added. " + blocksText(r.body.balance) + "." };
-      } else {
-        flash = { kind: "error", text: r.body.error || "That code didn't work." };
-      }
-      render();
-    }, function (err) {
-      busy.redeem = false;
-      flash = { kind: "error", text: err.message };
-      render();
-    });
-  }
-  function refreshBalance() {
-    if (!data.ai.key) return;
-    brain("GET", "/wallet").then(function (r) {
-      if (r.status === 200) {
-        data.ai.balance = r.body.balance;
-        keepGift(r.body.teachGift);
-        save();
-        flash = { kind: "ok", text: blocksText(r.body.balance) + "." };
-      } else {
-        flash = { kind: "error", text: r.body.error || "Couldn't check the balance." };
-      }
-      render();
-    });
   }
   function download(name, type, text) {
     var blob = new Blob([text], { type: type });
@@ -1115,7 +1089,6 @@
     var out = JSON.parse(JSON.stringify(data));
     out.app = "payday-life";
     out.savedAt = new Date().toISOString();
-    if (out.ai) out.ai = { key: out.ai.key, balance: out.ai.balance, gift: out.ai.gift };
     download("payday-life-" + today() + ".json", "application/json", JSON.stringify(out, null, 2));
   }
   function exportCsv() {
@@ -1141,9 +1114,7 @@
         var j = JSON.parse(reader.result);
         if (!j || j.app !== "payday-life") throw new Error("not ours");
         if (!confirm("Replace everything in Payday Life with this backup?")) return;
-        var key = data.ai.key;
         data = clean(j);
-        if (!data.ai.key) data.ai.key = key;
         save();
         tab = "home"; view = null; stack = [];
         render();
@@ -1370,30 +1341,19 @@
       case "clear-have": data.moneyNow = null; data.moneyNowAt = null; save(); back(); break;
       case "receive": receive(); break;
       case "unreceive": unreceive(); break;
+      case "stub-start": go("stub", { payday: view.payday, step: "start" }); break;
       case "pick-stub": document.getElementById("f-stub").click(); break;
-      case "drop-stub": stub = null; render(); break;
-      case "send-stub": sendStub(); break;
-      case "redeem": redeem(val("f-code")); break;
-      case "refresh-balance": refreshBalance(); break;
+      case "stub-type": stubNumbers(lastStubNumbers(stubPeriod().payday), "typed"); break;
+      case "stub-stop": stopReading(); view.step = "start"; render(); break;
+      case "stub-edit": view.step = "numbers"; view.how = "edit"; flash = null; render(); window.scrollTo(0, 0); break;
+      case "stub-compare": compareStub(); break;
       case "export": exportBackup(); break;
       case "export-csv": exportCsv(); break;
       case "import": document.getElementById("f-import").click(); break;
-      case "forget-key":
-        if (!confirm("Remove your AI key? Any AI balance left on it is lost, and anything it taught the Victis AI is deleted. Your shifts and bills stay.")) return;
-        // Delete what this key taught first: once the key is gone, it can't be asked for again.
-        var oldKey = data.ai.key;
-        brain("DELETE", "/ai/teach", undefined, oldKey).then(function () { return brain("DELETE", "/key", undefined, oldKey); }).then(function () {
-          writeLocal(FORGET_KEY, null);
-          data.ai = { key: null, balance: null };
-          save(); render(); toast("AI key removed");
-        });
-        break;
       case "wipe":
         if (!confirm("Delete every shift, bill and paycheck on this phone? Save a backup first if you might want them.")) return;
         if (!confirm("Really delete everything? This can't be undone.")) return;
-        var keep = data.ai;
         data = blank();
-        data.ai = keep;
         save();
         tab = "home"; view = null; stack = [];
         render();
@@ -1404,15 +1364,10 @@
   document.addEventListener("change", function (ev) {
     var el = ev.target;
     if (el.id === "f-import" && el.files && el.files[0]) { importBackup(el.files[0]); el.value = ""; return; }
-    if (el.id === "f-teach") { setTeach(el.checked); return; }
     if (el.id === "f-stub" && el.files && el.files[0]) {
-      var payday = view && view.payday;
-      shrinkImage(el.files[0]).then(function (url) {
-        stub = { payday: payday, image: url, b64: url.slice(url.indexOf(",") + 1) };
-        flash = null;
-        render();
-      }, function (err) { flash = { kind: "error", text: err.message }; render(); });
+      var file = el.files[0];
       el.value = "";
+      readStub(file);
       return;
     }
     if (el.dataset && el.dataset.change === "clock-format") { data.prefs.clock = el.value; save(); render(); toast("Times now look like " + fmtTime("17:30")); return; }
@@ -1462,8 +1417,6 @@
   render();
   phoneSync();
   takePhoneAction();
-  // A delete of what this app taught that couldn't reach the server last time: try again now.
-  if (readLocal(FORGET_KEY) === "1" && data.ai.key) forgetIfPending();
 })();
 </script>
 </body>

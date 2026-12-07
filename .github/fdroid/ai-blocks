@@ -1,6 +1,0 @@
-This Life app has one paid AI feature (the paystub check), bought with AI blocks.
-See F-DROID.md rule 4: the internet permission is used only by that feature, and the
-F-Droid description carries the online disclosure.
-Only if the person turns on Help teach the Victis AI (off by default), the check carries teach: true and the
-server keeps what was sent (never the photo) and the answer for up to a year under an anonymous id; this gives a
-one-time 3¢ free start.
