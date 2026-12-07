@@ -2,7 +2,7 @@
  * Payday Life: the paystub check. Plain functions with no screen code, so the tests can run them in Node and
  * the app can run them on the phone. Nothing here touches the network or storage.
  *
- * The phone reads the paystub photo itself (Tesseract, in lib/), which gives back plain text. read() finds the
+ * The phone reads the paystub photo itself (the reader in lib/ocr/), which gives back plain text. read() finds the
  * useful numbers in that text: the pay period, the pay date, regular and overtime hours and pay per hour, tips,
  * pay before taxes and take-home pay. Reading a photo makes mistakes, so the app shows every number in a box the
  * person can fix before anything is compared.

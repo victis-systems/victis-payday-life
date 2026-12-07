@@ -40,27 +40,26 @@ npm ci
 npm test
 ```
 
-Runs the pay math tests, the paystub reading and comparing tests, one real photo-reading test (Tesseract.js in Node, on `tests/fixtures/paystub.png`) and a walk-through of the real `index.html` in jsdom. No browser, no network.
+Runs the pay math tests, the paystub reading and comparing tests, real photo-reading tests (the reader in `lib/ocr/`, run in Node on the made-up paystub pictures in `tests/fixtures/`) and a walk-through of the real `index.html` in jsdom. No browser, no network.
 
-## The paystub reader (`lib/`)
+## The paystub reader (`lib/ocr/`)
 
-The paystub check reads photos on the phone with [Tesseract.js](https://github.com/naptha/tesseract.js). Its files are copied unchanged from pinned npm packages into `lib/` and committed, so the web version and the Android app need no build step and load nothing from the internet:
+The paystub check reads photos on the phone with [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)'s PP-OCRv4 mobile models (Baidu), run by [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) (Microsoft) in a Web Worker. No model or service from Google. Its files are copied unchanged from pinned npm packages into `lib/ocr/` and committed, so the web version and the Android app need no build step and load nothing from the internet:
 
-| Package | License | Files in `lib/` |
+| Package | License | Files in `lib/ocr/` |
 | --- | --- | --- |
-| `tesseract.js` 7.0.0 | Apache-2.0 | `tesseract.min.js`, `worker.min.js` |
-| `tesseract.js-core` 7.0.0 | Apache-2.0 | `tesseract-core-simd-lstm.js/.wasm`, `tesseract-core-lstm.js/.wasm` |
-| `@tesseract.js-data/eng` 1.0.0 | MIT (the model is Tesseract's Apache-2.0 tessdata_best) | `eng.traineddata.gz` (the "best int" English model) |
+| `onnxruntime-web` 1.31.1 | MIT | `ort.wasm.bundle.min.mjs`, `ort-wasm-simd-threaded.wasm` |
+| `paddle-ocr-onnx-models` 0.2.0 | Apache-2.0 (PaddleOCR's models, as converted by RapidOCR) | `ch_PP-OCRv4_det_infer.onnx` (finds the text), `ch_PP-OCRv4_rec_infer.onnx` (reads it) |
 
-About 8.6 MB in all. The page picks the SIMD build of the core when the phone supports it, and the plain one otherwise. Licenses and checksums are in `lib/THIRD-PARTY.md`.
+About 29 MB in all (Tesseract was 8.6 MB). Every file is pinned by SHA-256 in `scripts/vendor-libs.mjs`. `lib/ocr/ocr-engine.js` (finding and reading the text) and `lib/ocr/victis-ocr.js` (starting it in a worker, with progress) are Victis's own code and the same files in Victis Budget and Home and Warranty Life: change them in all three. The reader needs WebAssembly SIMD (Android System WebView or Chrome 91 or newer); on an older phone the check says it couldn't read the photo and offers to type the numbers in. Licenses and checksums are in `lib/THIRD-PARTY.md`.
 
 ```
 npm ci
-npm run vendor        # copy the files into lib/
-npm run vendor:check  # fail if lib/ doesn't match the pinned versions
+npm run vendor        # copy the files into lib/ocr/
+npm run vendor:check  # fail if lib/ocr/ doesn't match the pinned versions
 ```
 
-To update, change the pinned versions in `package.json`, run both, and commit `lib/`. `tests/fixtures/make-paystub.py` (Python and Pillow) redraws the test paystub picture; it's only needed to change it.
+To update, change the pinned versions and checksums, run both, and commit `lib/`. `tests/fixtures/make-paystub.py` and `make-hard-paystubs.py` (Python and Pillow) redraw the test paystub pictures; they're only needed to change them.
 
 ## Icons
 
@@ -83,7 +82,7 @@ cd android-app/android
 
 ## How the Android app differs from the website
 
-- **The internet permission is optional and is only ever used to send a bug report you write. Nothing else in the app goes online, and your data stays on your phone.** Report a bug (in Settings) sends your words, the app version and the Android version to the Victis bug intake (bugs.victis.systems), only when you tap Send. A report written with no connection waits on your phone and goes when it's back online. The page loads nothing from outside: backups are a JSON file, the shifts export is a CSV file and the paystub reader runs from `lib/`, all on the phone. If `index.html` ever loads a library from cdnjs, `npm run sync` stops and says so, and it stops if a file of the paystub reader is missing from `lib/`.
+- **The internet permission is optional and is only ever used to send a bug report you write. Nothing else in the app goes online, and your data stays on your phone.** Report a bug (in Settings) sends your words, the app version and the Android version to the Victis bug intake (bugs.victis.systems), only when you tap Send. A report written with no connection waits on your phone and goes when it's back online. The page loads nothing from outside: backups are a JSON file, the shifts export is a CSV file and the paystub reader runs from `lib/ocr/`, all on the phone. If `index.html` ever loads a library from cdnjs, `npm run sync` stops and says so, and it stops if a file of the paystub reader is missing from `lib/ocr/`.
 - **Saving files.** Backups and exports open Android's "Save to" screen. Importing a backup and picking a paystub photo use Android's file picker.
 - **Links** (the YouTube videos) open in the phone's browser.
 - **Data** is kept in the app's private storage on the phone. Google cloud backup is turned off for the app.
@@ -97,7 +96,7 @@ cd android-app/android
 ## Files
 
 - `index.html`: the app's screens. `pay.js`: the pay math. `paystub.js`: finds the numbers in a paystub's text and compares them with what was logged. Both are also used by the tests.
-- `lib/`: the paystub reader (Tesseract.js), copied from npm by `scripts/vendor-libs.mjs`.
+- `lib/ocr/`: the paystub reader (PaddleOCR models and ONNX Runtime Web, copied from npm by `scripts/vendor-libs.mjs`, plus the shared Victis files `ocr-engine.js` and `victis-ocr.js`).
 - `android-app/capacitor.config.json`: app ID, name and Capacitor settings.
 - `android-app/scripts/copy-web.mjs`: copies the web app (with `lib/`) into `android-app/www/` and adds `web-extra/victis-android.js`.
 - `android-app/web-extra/victis-android.js`: the small Android-only script described above.

@@ -1,5 +1,5 @@
-# Runs the pay math and paystub tests, one real photo-reading test, and the app walk-through (the real
-# index.html in jsdom), and checks that lib/ matches the pinned npm packages.
+# Runs the pay math and paystub tests, real photo-reading tests (the reader in lib/ocr/), and the app walk-through
+# (the real index.html in jsdom), and checks that lib/ocr/ matches the pinned npm packages.
 # No browser download, no network, no secrets.
 name: Tests
 
@@ -32,7 +32,7 @@ jobs:
       - name: Install test tools
         run: npm ci
 
-      - name: Paystub reader in lib/ matches the pinned npm packages
+      - name: Paystub reader in lib/ocr/ matches the pinned npm packages
         run: npm run vendor:check
 
       - name: Run tests

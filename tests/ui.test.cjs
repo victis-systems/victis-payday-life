@@ -528,7 +528,7 @@ test("the widget's Clock in button clocks in, and a still-on-the-clock reminder 
   app.close();
 });
 
-// ---- The paystub check: the phone reads the photo (Tesseract, stubbed here), then compares ----------------
+// ---- The paystub check: the phone reads the photo (the OCR reader, stubbed here), then compares -----------
 
 function fakePhotoPipeline(app) {
   const w = app.w;
@@ -536,20 +536,22 @@ function fakePhotoPipeline(app) {
   w.HTMLCanvasElement.prototype.getContext = () => ({ fillRect() {}, drawImage() {} });
   w.HTMLCanvasElement.prototype.toDataURL = () => { throw new Error("the photo should not be turned into a data URL"); };
 }
-// A stand-in for lib/tesseract.min.js: records how the reader was set up and gives back `text`.
+// A stand-in for lib/ocr/victis-ocr.js: records how the reader was set up and gives back `text`.
 function fakeReader(app, text, opts) {
   opts = opts || {};
-  const r = { made: [], terminated: 0, images: [] };
-  app.w.Tesseract = {
-    createWorker: async (lang, oem, options) => {
-      r.made.push({ lang, oem, options });
+  const r = { made: [], released: 0, images: [] };
+  app.w.VictisOcr = {
+    percent: (stage, f) => (stage === "reading" ? 40 + Math.round(f * 60) : 0),
+    create: async (options) => {
+      r.made.push(options);
       return {
-        recognize: (img) => {
+        read: (img, onProgress) => {
           r.images.push(img);
-          options.logger({ status: "recognizing text", progress: 0.5 });
-          return opts.hang ? new Promise(() => {}) : Promise.resolve({ data: { text } });
+          onProgress("reading", 0.5);
+          return opts.hang ? new Promise(() => {}) : Promise.resolve({ text, confidence: 90, lines: [] });
         },
-        terminate: () => { r.terminated++; return Promise.resolve(); },
+        release: () => { r.released++; },
+        inWorker: true,
       };
     },
   };
@@ -595,17 +597,14 @@ test("the paystub check reads the photo on the phone, lets the numbers be fixed,
   assert.match(app.text(), /The photo never leaves your phone/);
   await pickStub(app);
 
-  // The reader was set up with files from the app's own lib/ folder only.
+  // The reader was set up with files from the app's own lib/ocr/ folder only.
   assert.equal(reader.made.length, 1);
-  const o = reader.made[0].options;
-  assert.equal(reader.made[0].lang, "eng");
-  assert.equal(o.workerPath, "http://localhost/lib/worker.min.js");
-  assert.match(o.corePath, /^http:\/\/localhost\/lib\/tesseract-core-(simd-)?lstm\.js$/);
-  assert.equal(o.langPath, "http://localhost/lib");
-  assert.equal(o.workerBlobURL, false);
-  assert.equal(o.cacheMethod, "none");
+  const o = reader.made[0];
+  assert.equal(o.base, "http://localhost/lib/ocr/");
+  assert.equal(o.files, undefined, "the reader's own file names, all in lib/ocr/");
+  assert.equal(typeof o.onProgress, "function");
   assert.equal(reader.images[0].tagName, "CANVAS", "the photo goes to the reader as a picture, not a file name or URL");
-  assert.equal(reader.terminated, 1, "the reader is stopped once it's done");
+  assert.equal(reader.released, 1, "the reader is stopped once it's done");
 
   // Every number found is in a box that can be fixed.
   assert.match(app.text(), /Your phone found these on your paystub/);
@@ -688,14 +687,15 @@ test("Back while a photo is being read stops the reader", async () => {
   app.click("[data-act=stub-start]");
   await pickStub(app);
   assert.match(app.text(), /Reading your paystub/);
-  assert.match(app.d.getElementById("stub-progress").textContent, /Reading… 50%/);
+  // Half the photo read is 70% of the whole job (loading the reader and finding the text come first).
+  assert.match(app.d.getElementById("stub-progress").textContent, /Reading… 70%/);
   assert.equal(app.w.paydayLifeBack(), true);
-  assert.equal(reader.terminated, 1);
+  assert.equal(reader.released, 1);
   assert.match(app.text(), /Paycheck for/);
   app.close();
 });
 
-test("the reader's script is loaded from the app's own lib/ folder, never from the internet", async () => {
+test("the reader's script is loaded from the app's own lib/ocr/ folder, never from the internet", async () => {
   const app = open();
   setUp(app);
   fakePhotoPipeline(app);
@@ -703,7 +703,7 @@ test("the reader's script is loaded from the app's own lib/ folder, never from t
   app.click("[data-act=stub-start]");
   await pickStub(app);
   const scripts = [...app.d.querySelectorAll("script[src]")].map((s) => s.src);
-  assert.deepEqual(scripts, ["http://localhost/lib/tesseract.min.js"]);
+  assert.deepEqual(scripts, ["http://localhost/lib/ocr/victis-ocr.js"]);
   assert.equal(app.sent.length, 0);
   app.close();
 });

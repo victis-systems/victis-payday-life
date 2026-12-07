@@ -111,8 +111,8 @@
  * The only network request is Report a bug (in Settings): it sends the person's words, the app version and the
  * Android version to the Victis bug intake (https://bugs.victis.systems/report, victis-report-bug.js), only when
  * they tap Send. A report written with no connection waits on the phone and goes when it's back online.
- * The pay math lives in pay.js. The paystub check reads a photo of the paystub on the phone (Tesseract, shipped
- * in lib/), and paystub.js finds the numbers and compares them with what was logged.
+ * The pay math lives in pay.js. The paystub check reads a photo of the paystub on the phone (PaddleOCR models run by
+ * ONNX Runtime Web, shipped in lib/ocr/), and paystub.js finds the numbers and compares them with what was logged.
  */
 (function () {
   "use strict";
@@ -833,8 +833,8 @@
   }
 
   // ---- Paystub check (on the phone) ----------------------------------------------------------------------
-  // The person picks a photo of their paystub. The phone reads the text itself with Tesseract, which ships
-  // inside the app in lib/ and is never downloaded. paystub.js finds the numbers, the person fixes any the
+  // The person picks a photo of their paystub. The phone reads the text itself with the reader in lib/ocr/, which
+  // ships inside the app and is never downloaded. paystub.js finds the numbers, the person fixes any the
   // phone misread, and then the numbers are compared with what they logged for that pay period. The photo is
   // only held in memory while it's read, and is never saved or sent anywhere.
   function stubSection(p, c, rec) {
@@ -952,28 +952,23 @@
   }
 
   // ---- Reading the photo on the phone -----------------------------------------------------------------------
-  var reading = null; // { token, worker } while a photo is being read
-  // Every file the reader uses is in lib/, next to index.html, on the phone (or on the web version's own site).
+  var reading = null; // { token, reader } while a photo is being read
+  // Every file the reader uses is in lib/ocr/, next to index.html, on the phone (or on the web version's own site):
+  // PaddleOCR's text finder and reader (Baidu, Apache-2.0) run by ONNX Runtime Web (Microsoft, MIT). No Google.
   function libUrl(f) { return new URL("lib/" + f, document.baseURI).href; }
   var ocrScript = null;
   function loadReader() {
-    if (window.Tesseract && window.Tesseract.createWorker) return Promise.resolve(window.Tesseract);
+    if (window.VictisOcr && window.VictisOcr.create) return Promise.resolve(window.VictisOcr);
     if (!ocrScript) {
       ocrScript = new Promise(function (resolve, reject) {
         var sc = document.createElement("script");
-        sc.src = libUrl("tesseract.min.js");
-        sc.onload = function () { window.Tesseract && window.Tesseract.createWorker ? resolve(window.Tesseract) : reject(new Error("no reader")); };
+        sc.src = libUrl("ocr/victis-ocr.js");
+        sc.onload = function () { window.VictisOcr && window.VictisOcr.create ? resolve(window.VictisOcr) : reject(new Error("no reader")); };
         sc.onerror = function () { ocrScript = null; reject(new Error("no reader")); };
         document.head.appendChild(sc);
       });
     }
     return ocrScript;
-  }
-  // Phones with WebAssembly SIMD get the faster build; the rest get the plain one. Both ship in lib/.
-  function simdOk() {
-    try {
-      return typeof WebAssembly === "object" && WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 10, 1, 8, 0, 65, 0, 253, 15, 253, 98, 11]));
-    } catch (e) { return false; }
   }
   // Draws the photo at a size the reader likes: big enough for small print, small enough to be quick.
   function photoCanvas(file) {
@@ -998,47 +993,39 @@
   }
   function stopReading() {
     if (!reading) return;
-    var w = reading.worker;
+    var r = reading.reader;
     reading = null;
-    if (w) { try { w.terminate(); } catch (e) { /* already stopped */ } }
+    if (r) { try { r.release(); } catch (e) { /* already stopped */ } }
   }
   function readStub(file) {
     if (!view || view.name !== "stub") return;
     stopReading();
-    var me = reading = { token: uid(), worker: null };
+    var me = reading = { token: uid(), reader: null };
     var still = function () { return reading === me && view && view.name === "stub"; };
     view.step = "reading";
     flash = null;
     render();
     window.scrollTo(0, 0);
     var show = function (t) { var el = document.getElementById("stub-progress"); if (el) el.textContent = t; };
-    var p = stubPeriod(), L = PS.logged(settings(), data, p), canvas = null;
+    var p = stubPeriod(), L = PS.logged(settings(), data, p), canvas = null, V = null;
+    // One number for loading the reader, finding the text and reading it.
+    var progress = function (stage, f) { if (still()) show("Reading… " + V.percent(stage, f) + "%"); };
     photoCanvas(file).then(function (cv) {
       canvas = cv;
       if (!still()) throw new Error("stopped");
       return loadReader();
-    }).then(function (T) {
+    }).then(function (ocr) {
       if (!still()) throw new Error("stopped");
-      return T.createWorker("eng", 1, {
-        workerPath: libUrl("worker.min.js"),
-        workerBlobURL: false, // so the worker can find the files next to it in lib/
-        corePath: libUrl(simdOk() ? "tesseract-core-simd-lstm.js" : "tesseract-core-lstm.js"),
-        langPath: libUrl("").replace(/\/$/, ""),
-        // The website reads lib/eng.traineddata.gz. Inside the Android app the model is already unzipped
-        // (Android's build tools unzip .gz assets), and its glue script sets window.paydayModelUnzipped.
-        gzip: !window.paydayModelUnzipped,
-        cacheMethod: "none", // the English model is already on the phone; don't keep a second copy
-        logger: function (m) {
-          if (m && m.status === "recognizing text" && still()) show("Reading… " + Math.round((m.progress || 0) * 100) + "%");
-        },
-      });
-    }).then(function (worker) {
-      if (!still()) { worker.terminate(); throw new Error("stopped"); }
-      me.worker = worker;
+      V = ocr;
       show("Reading… 0%");
-      return worker.recognize(canvas).then(function (r) {
-        worker.terminate();
-        return (r && r.data && r.data.text) || "";
+      // The reader runs in a worker, so the screen stays responsive. It's started for this photo and stopped after.
+      return V.create({ base: libUrl("ocr/"), onProgress: progress });
+    }).then(function (reader) {
+      if (!still()) { reader.release(); throw new Error("stopped"); }
+      me.reader = reader;
+      return reader.read(canvas, progress).then(function (r) {
+        reader.release();
+        return (r && r.text) || "";
       });
     }).then(function (text) {
       if (canvas) { canvas.width = 0; canvas.height = 0; }

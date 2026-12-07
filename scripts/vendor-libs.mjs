@@ -1,16 +1,17 @@
 #!/usr/bin/env node
 /*
- * Copies the paystub reader (Tesseract.js) from npm into lib/, so the app reads paystub photos on the phone,
+ * Copies the paystub reader's files from npm into lib/ocr/, so the app reads paystub photos on the phone,
  * loads nothing from the internet and needs no build step.
- *   tesseract.js 7.0.0 (Apache-2.0)            the page side and the worker      -> lib/tesseract.min.js, lib/worker.min.js
- *   tesseract.js-core 7.0.0 (Apache-2.0)       Tesseract compiled to WebAssembly  -> lib/tesseract-core-*-lstm.{js,wasm}
- *   @tesseract.js-data/eng 1.0.0 (MIT)         English text model ("best int")    -> lib/eng.traineddata.gz
- * Only the two LSTM builds of the core are copied (with SIMD, and without for phones that lack it): the page
- * picks one itself, so the other builds are never asked for. Every file is copied unchanged.
- * Nothing here is from Google. The licenses are in lib/THIRD-PARTY.md.
+ *   onnxruntime-web 1.31.1 (Microsoft, MIT)          runs the models in WebAssembly -> lib/ocr/ort.wasm.bundle.min.mjs, lib/ocr/ort-wasm-simd-threaded.wasm
+ *   paddle-ocr-onnx-models 0.2.0 (Apache-2.0)        PaddleOCR's PP-OCRv4 mobile models (Baidu), as ONNX
+ *                                                    -> lib/ocr/ch_PP-OCRv4_det_infer.onnx (finds the text), lib/ocr/ch_PP-OCRv4_rec_infer.onnx (reads it)
+ * Every file is copied unchanged and must match the SHA-256 pinned below (the two models are the same files
+ * RapidOCR publishes, with the same checksums, in its default_models.yaml). No model here was trained by Google.
+ * lib/ocr/ocr-engine.js and lib/ocr/victis-ocr.js are Victis's own code (the same files in Victis Budget and Home
+ * and Warranty Life), not copied from npm. The licenses are in lib/THIRD-PARTY.md.
  *
  *   node scripts/vendor-libs.mjs          copy them (after npm ci)
- *   node scripts/vendor-libs.mjs --check  fail if lib/ doesn't match the pinned npm versions
+ *   node scripts/vendor-libs.mjs --check  fail if lib/ocr/ doesn't match the pinned npm versions
  */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -19,35 +20,55 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+// onnxruntime-web ships no license file; its package.json says MIT. This is the MIT license of the project
+// (https://github.com/microsoft/onnxruntime/blob/main/LICENSE).
+const ORT_LICENSE = `MIT License
+
+Copyright (c) Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`;
 const LIBS = [
   {
-    name: "tesseract.js", license: "Apache-2.0", url: "https://github.com/naptha/tesseract.js",
-    licenseFile: "LICENSE.md",
-    files: [["dist/tesseract.min.js", "lib/tesseract.min.js"], ["dist/worker.min.js", "lib/worker.min.js"]],
-    also: "The two minified files also hold small libraries, as their own notices say: regenerator-runtime (MIT), " +
-      "buffer (MIT), ieee754 (BSD-3-Clause), zlib.js (MIT), idb-keyval (Apache-2.0), bmp-js (MIT), is-url (MIT) and " +
-      "wasm-feature-detect (Apache-2.0). Readable source: https://github.com/naptha/tesseract.js/tree/v7.0.0/src",
-    notices: ["dist/tesseract.min.js.LICENSE.txt", "dist/worker.min.js.LICENSE.txt"],
+    name: "onnxruntime-web", license: "MIT", url: "https://github.com/microsoft/onnxruntime",
+    licenseText: ORT_LICENSE,
+    files: [
+      ["dist/ort.wasm.bundle.min.mjs", "lib/ocr/ort.wasm.bundle.min.mjs", "51bd7168175767324ab0acfcfc4ca94a096a3826e3ebac9ccc4f195eb865f8dd"],
+      ["dist/ort-wasm-simd-threaded.wasm", "lib/ocr/ort-wasm-simd-threaded.wasm", "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d"],
+    ],
+    also: "ONNX Runtime's WebAssembly build (CPU only, one thread). It is compiled with open-source libraries that " +
+      "ONNX Runtime lists in its ThirdPartyNotices.txt (https://github.com/microsoft/onnxruntime/blob/v1.31.1/ThirdPartyNotices.txt), " +
+      "among them ONNX (Apache-2.0), Protocol Buffers (BSD-3-Clause), Abseil (Apache-2.0), RE2 (BSD-3-Clause), " +
+      "FlatBuffers (Apache-2.0), SafeInt (MIT), GSL (MIT), Eigen (MPL-2.0) and the Emscripten runtime (MIT). None is GPL. " +
+      "It makes no network calls: the app hands it the model bytes.",
   },
   {
-    name: "tesseract.js-core", license: "Apache-2.0", url: "https://github.com/naptha/tesseract.js-core",
+    name: "paddle-ocr-onnx-models", license: "Apache-2.0", url: "https://github.com/ocavue/paddle-ocr-onnx-models",
     licenseFile: "LICENSE",
     files: [
-      ["tesseract-core-simd-lstm.js", "lib/tesseract-core-simd-lstm.js"],
-      ["tesseract-core-simd-lstm.wasm", "lib/tesseract-core-simd-lstm.wasm"],
-      ["tesseract-core-lstm.js", "lib/tesseract-core-lstm.js"],
-      ["tesseract-core-lstm.wasm", "lib/tesseract-core-lstm.wasm"],
+      ["models/ch_PP-OCRv4_det_infer.onnx", "lib/ocr/ch_PP-OCRv4_det_infer.onnx", "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9"],
+      ["models/ch_PP-OCRv4_rec_infer.onnx", "lib/ocr/ch_PP-OCRv4_rec_infer.onnx", "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b"],
     ],
-    also: "Tesseract OCR (Apache-2.0) compiled to WebAssembly with the image libraries it uses: Leptonica " +
-      "(BSD-2-Clause), libpng (libpng license), zlib (zlib license), libjpeg (IJG license) and libtiff (libtiff " +
-      "license). All are permissive; none is GPL. Build scripts: https://github.com/naptha/tesseract.js-core",
-  },
-  {
-    name: "@tesseract.js-data/eng", license: "MIT", url: "https://github.com/naptha/tessdata",
-    files: [["4.0.0_best_int/eng.traineddata.gz", "lib/eng.traineddata.gz"]],
-    also: "The npm package is MIT. The English model inside it is the Tesseract project's tessdata_best model " +
-      "(Apache-2.0, https://github.com/tesseract-ocr/tessdata_best), turned into integers by the Tesseract.js " +
-      "project so it is smaller and faster.",
+    also: "PaddleOCR's PP-OCRv4 mobile text detector and text recogniser (Baidu, https://github.com/PaddlePaddle/PaddleOCR, " +
+      "Apache-2.0), converted to ONNX by the RapidOCR project (https://github.com/RapidAI/RapidOCR, Apache-2.0) and " +
+      "republished on npm unchanged. The checksums match RapidOCR's own list (rapidocr 3.8.4, default_models.yaml). The " +
+      "recogniser knows Chinese and Latin text; the app only lets Latin letters, digits and signs come out. Its list of " +
+      "characters is stored inside the model file.",
   },
 ];
 const check = process.argv.includes("--check");
@@ -58,9 +79,13 @@ const sha = (buf) => createHash("sha256").update(buf).digest("hex");
 const notes = [
   "# Third-party code in lib/",
   "",
-  "Copied unchanged from npm by `scripts/vendor-libs.mjs` (`npm run vendor`; `npm run vendor:check` makes sure",
-  "these files still match the pinned versions). They read paystub photos on the phone. Nothing else in the app",
-  "comes from outside, and nothing here is ever fetched from the internet.",
+  "Copied unchanged from npm into `lib/ocr/` by `scripts/vendor-libs.mjs` (`npm run vendor`; `npm run vendor:check`",
+  "makes sure these files still match the pinned versions and checksums). They read paystub photos on the phone.",
+  "Nothing else in the app comes from outside, and nothing here is ever fetched from the internet.",
+  "",
+  "`lib/ocr/ocr-engine.js` (finds and reads the text) and `lib/ocr/victis-ocr.js` (starts it in a worker) are",
+  "Victis's own code, Apache-2.0 like the app, and the same files in Victis Budget and Home and Warranty Life.",
+  "No model or service here is from Google.",
   "",
 ];
 for (const lib of LIBS) {
@@ -69,11 +94,14 @@ for (const lib of LIBS) {
   const meta = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
   const want = pkg.devDependencies[lib.name];
   if (meta.version !== want) { console.error(`${lib.name} is ${meta.version} but package.json pins ${want}. Run npm ci.`); bad++; continue; }
-  if (meta.license !== lib.license) { console.error(`${lib.name} license changed to ${meta.license}.`); bad++; continue; }
+  // paddle-ocr-onnx-models states its license only in its LICENSE file (and README), not in package.json.
+  const stated = meta.license || (lib.licenseFile && /^\s*Apache License\s+Version 2\.0/.test(readFileSync(join(dir, lib.licenseFile), "utf8")) ? "Apache-2.0" : undefined);
+  if (stated !== lib.license) { console.error(`${lib.name} license changed to ${stated}.`); bad++; continue; }
   notes.push(`## ${lib.name} ${meta.version} (${lib.license})`, "", lib.url, "", lib.also, "", "| File | Size | SHA-256 |", "| --- | --- | --- |");
-  for (const [from, to] of lib.files) {
+  for (const [from, to, pin] of lib.files) {
     const buf = readFileSync(join(dir, from));
     total += buf.length;
+    if (sha(buf) !== pin) { console.error(`${lib.name}/${from} has SHA-256 ${sha(buf)}, not the pinned ${pin}.`); bad++; continue; }
     notes.push(`| \`${to}\` | ${buf.length.toLocaleString("en-US")} bytes | \`${sha(buf)}\` |`);
     const out = join(root, to);
     if (check) {
@@ -86,7 +114,8 @@ for (const lib of LIBS) {
   }
   notes.push("");
   for (const n of lib.notices || []) notes.push("Notice kept in `" + n.split("/").pop() + "`:", "", "```", readFileSync(join(dir, n), "utf8").trim(), "```", "");
-  if (lib.licenseFile) notes.push("```", readFileSync(join(dir, lib.licenseFile), "utf8").trim(), "```", "");
+  if (lib.licenseText) notes.push("```", lib.licenseText, "```", "");
+  else if (lib.licenseFile) notes.push("```", readFileSync(join(dir, lib.licenseFile), "utf8").trim(), "```", "");
   else notes.push(`License: ${lib.license}, as stated in the package's package.json (the package ships no license file).`, "");
 }
 notes.push(`Total: ${(total / 1048576).toFixed(1)} MB.`, "");
@@ -96,4 +125,4 @@ if (check) {
   if (!existsSync(notesPath) || readFileSync(notesPath, "utf8") !== notesText) { console.error("lib/THIRD-PARTY.md is out of date. Run npm run vendor."); bad++; }
 } else writeFileSync(notesPath, notesText);
 if (bad) process.exit(1);
-console.log(check ? `lib/ matches the pinned libraries (${(total / 1048576).toFixed(1)} MB).` : `Done (${(total / 1048576).toFixed(1)} MB).`);
+console.log(check ? `lib/ocr/ matches the pinned libraries (${(total / 1048576).toFixed(1)} MB).` : `Done (${(total / 1048576).toFixed(1)} MB).`);

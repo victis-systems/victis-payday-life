@@ -154,7 +154,7 @@ try {
     await expectText("paycheck screen", "Before taxes", "$169", "Check my paystub");
     await shot("04-paycheck");
 
-    // The paystub check: the app's own Tesseract (lib/) reads a picture inside the WebView, with the
+    // The paystub check: the app's own reader (lib/ocr/) reads a picture inside the WebView, with the
     // emulator offline. The picture is drawn here and handed to the photo picker like a real photo.
     await click('[data-act="stub-start"]');
     await expectText("paystub check", "Pick the photo", "Type the numbers in myself");

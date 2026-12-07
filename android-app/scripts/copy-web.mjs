@@ -2,13 +2,12 @@
 //
 // The repo's index.html is the source of truth and is never edited here. The
 // copy in www/ gets one extra <script> tag (victis-android.js) right after the
-// viewport tag. pay.js, paystub.js and the paystub reader in lib/ (Tesseract,
-// copied from npm by the repo's scripts/vendor-libs.mjs) come along, so the app
-// needs no internet access.
+// viewport tag. pay.js, paystub.js and the paystub reader in lib/ocr/ (PaddleOCR
+// models and ONNX Runtime Web, copied from npm by the repo's scripts/vendor-libs.mjs)
+// come along, so the app needs no internet access.
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { gunzipSync } from "node:zlib";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const appDir = resolve(here, "..");
@@ -54,23 +53,16 @@ for (const f of readdirSync(repoDir)) {
   console.log("copy-web: also copied " + f);
 }
 
-// The paystub reader: Tesseract's page script, worker, WebAssembly core and the
-// English model, with their licenses (lib/THIRD-PARTY.md). The page loads them
-// from lib/ next to index.html, never from the internet.
+// The paystub reader: the loader, the engine, ONNX Runtime Web and the two
+// PaddleOCR models, with their licenses (lib/THIRD-PARTY.md). The page loads
+// them from lib/ocr/ next to index.html, never from the internet.
 const libDir = join(repoDir, "lib");
-for (const f of ["tesseract.min.js", "worker.min.js", "tesseract-core-simd-lstm.js", "tesseract-core-simd-lstm.wasm",
-  "tesseract-core-lstm.js", "tesseract-core-lstm.wasm", "eng.traineddata.gz", "THIRD-PARTY.md"]) {
+for (const f of ["ocr/victis-ocr.js", "ocr/ocr-engine.js", "ocr/ort.wasm.bundle.min.mjs", "ocr/ort-wasm-simd-threaded.wasm",
+  "ocr/ch_PP-OCRv4_det_infer.onnx", "ocr/ch_PP-OCRv4_rec_infer.onnx", "THIRD-PARTY.md"]) {
   if (!existsSync(join(libDir, f))) fail(`lib/${f} is missing. In the repo root run "npm ci" and then "npm run vendor".`);
 }
 cpSync(libDir, join(www, "lib"), { recursive: true });
-// Android's build tools unzip every .gz file in the app's assets and drop the
-// .gz from its name, so lib/eng.traineddata.gz can't be fetched inside the app.
-// Unzip the model here instead; victis-android.js sets
-// window.paydayModelUnzipped so the page asks Tesseract for lib/eng.traineddata.
-const model = gunzipSync(readFileSync(join(libDir, "eng.traineddata.gz")));
-writeFileSync(join(www, "lib", "eng.traineddata"), model);
-rmSync(join(www, "lib", "eng.traineddata.gz"));
-console.log("copy-web: copied lib/ (the paystub reader; the English model unzipped, " + model.length + " bytes)");
+console.log("copy-web: copied lib/ (the paystub reader)");
 
 // Inject the Android glue script right after the viewport meta tag, before any
 // of the page's own scripts run.
