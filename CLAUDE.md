@@ -18,7 +18,11 @@ The whole app is `index.html` (screens, readable vanilla JavaScript, no build st
 
 ## Existing network calls
 
-Only the AI block calls in `index.html`, all to `https://systems-api.victis.systems/api`: `POST /key` (makes an anonymous AI key), `POST /wallet/redeem` (adds a block code), `GET /wallet` (balance), `DELETE /key` (removes the key), `POST /ai/payday.paystub` (the paystub check) and `DELETE /ai/teach` (deletes what this key taught, when Help teach the Victis AI is turned off or the key is removed; if offline it sets `victis.teachForgetPending` and retries on the next AI call or app start). Each runs only when the person presses its button. Do not add another network call without the owner's explicit approval.
+Only the AI block calls in `index.html`, all to `https://systems-api.victis.systems/api`: `POST /key` (makes an anonymous AI key), `POST /wallet/redeem` (adds a block code), `GET /wallet` (balance), `DELETE /key` (removes the key), `POST /ai/payday.paystub` (the paystub check) and `DELETE /ai/teach` (deletes what this key taught, when Help teach the Victis AI is turned off or the key is removed; if offline it sets `victis.teachForgetPending` and retries on the next AI call or app start). Each runs only when the person presses its button.
+
+Report a bug (Derek, 2026-12-07: "put it in all the new apps and all the apps being created"): Report a bug sends the person's words, the app version and the Android version to the Victis bug intake (`bugs.victis.systems`), only when they tap Send. A report written with no connection waits on the phone and goes when it's back online. It is the shared kit `victis-report-bug.js` (copied unchanged from `Z:\Workshop\VictisApps\_kits\report-bug\web\`), opened from the Report a bug button in Settings, and it posts only to `https://bugs.victis.systems/report`. The version sent is `APP_VERSION` in index.html, kept the same as `versionName`. Tests fake the intake and never send to the real one.
+
+Do not add another network call without the owner's explicit approval.
 
 ## Data
 

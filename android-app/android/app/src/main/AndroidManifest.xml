@@ -3,7 +3,10 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!--
-      Internet is used for one thing only: the paid AI paystub check, which
+      Report a bug (in Settings) also uses the internet, only when the person
+      taps Send: their words, the app version and the Android version go to
+      the Victis bug intake at https://bugs.victis.systems/report.
+      Apart from that, internet is used for one thing only: the paid AI paystub check, which
       sends the paystub photo the person picks, and the hours and pay they
       logged for that pay period, to the Victis AI server when they press
       "Check it". Shifts, tips, paychecks and bills never leave the phone and

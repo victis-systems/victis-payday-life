@@ -18,17 +18,18 @@ NO TRACKING
 
 There's no account, no ads and no analytics. Your shifts, tips, bills and paychecks stay on your phone. Victis can't see them, and no one else can either.
 
-THE ONE PART THAT GOES ONLINE: THE AI PAYSTUB CHECK
+NON-FREE NETWORK SERVICES: THE AI PAYSTUB CHECK AND REPORT A BUG
 
-Payday Life can compare a photo of your paystub with the hours you logged, to find missing hours, overtime paid at the wrong rate, or tips that didn't make it onto the check. This is optional, it costs AI blocks, and it's the only part of the app that uses the internet. Nothing is sent until you pick a photo and press Check it.
+Payday Life can compare a photo of your paystub with the hours you logged, to find missing hours, overtime paid at the wrong rate, or tips that didn't make it onto the check. This is optional, it costs AI blocks, and apart from Report a bug it's the only part of the app that uses the internet. Nothing is sent until you pick a photo and press Check it.
 
 • What goes to the server: the paystub photo you pick (shrunk on your phone first), and what you logged for that one pay period: the dates, your hours and overtime hours for each shift, your hourly pay, overtime rule, extra pay, card tips, the total before taxes, and the take-home amount if you typed it in. The app reminds you to crop out your Social Security number and bank account first.
 • Where it goes: the Victis AI server, which uses the Anthropic API to read the paystub. It never keeps the photo. To count your AI blocks, it keeps an anonymous key id, the feature name and the time.
 • Help teach the Victis AI: a switch in Settings, off by default. Only if you turn it on, your numbers and the answer are kept for up to a year under an anonymous id to make the AI better, and you get 3¢ of free AI one time. Turning it off deletes them.
 • What comes back: a short answer about whether the paystub matches what you logged, and your AI balance.
 • Why it's online: the AI behind it took 1.5 years to develop, and keeping it on the server stops it being copied.
+• Report a bug (in Settings): sends your words, the app version and the Android version to the Victis bug intake (bugs.victis.systems), only when you tap Send. A report written with no connection waits on your phone and goes when it's back online. The intake's code is in a private repo.
 
-F-Droid lists this as a Non-Free Network Service. Everything else in Payday Life is free and works without it.
+F-Droid lists these as Non-Free Network Services. Everything else in Payday Life is free and works without it.
 
 WHAT MAKES IT DIFFERENT
 

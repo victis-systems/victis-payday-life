@@ -103,17 +103,21 @@
 <nav id="nav" aria-label="Main"></nav>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="pay.js"></script>
+<script src="victis-report-bug.js"></script>
 <script>
 /*
  * Payday Life: log shifts, breaks, overtime and tips, then see the next paycheck and which bills land before it.
  * Free and offline. Everything lives on the phone, in this app's own storage, and is never sent anywhere,
- * apart from the one paid AI paystub check the person asks for. That sends only the paystub photo they pick
+ * apart from the one paid AI paystub check the person asks for, and a bug report they choose to send. The check sends only the paystub photo they pick
  * and the hours and pay they logged for that one pay period to the Victis brain
  * (https://systems-api.victis.systems), which uses the Anthropic API, paid with AI blocks.
  * Only if the person turns on "Help teach the Victis AI" in Settings (off by default, kept on this phone under
  * victis.teachBrain) does the check carry teach: true. The server then keeps what was sent (never the photo) and the
  * answer for up to a year under an anonymous id, and gives a one-time 3¢ free start. Turning it off deletes
  * everything this app taught (DELETE /api/ai/teach).
+ * Report a bug (in Settings) sends the person's words, the app version and the Android version to the Victis bug intake
+ * (https://bugs.victis.systems/report, victis-report-bug.js), only when they tap Send. A report written with no
+ * connection waits on the phone and goes when it's back online.
  * The pay math lives in pay.js.
  */
 (function () {
@@ -122,6 +126,8 @@
   var P = window.PayMath;
   var STORE_KEY = "paydaylife.v1";
   var BRAIN = "https://systems-api.victis.systems/api";
+  // The app's version, sent with a bug report. Keep it the same as versionName in android-app/android/app/build.gradle.
+  var APP_VERSION = "1.2.1";
   // "Help teach the Victis AI": off unless the person turns it on. Kept only on this phone, outside the backup.
   var TEACH_KEY = "victis.teachBrain";
   var FORGET_KEY = "victis.teachForgetPending";
@@ -301,7 +307,11 @@
   }
   function setTab(t) { tab = t; view = null; stack = []; flash = null; render(); window.scrollTo(0, 0); }
   // Android's Back button asks this first (see android-app/web-extra/victis-android.js).
-  window.paydayLifeBack = function () { return back(); };
+  window.paydayLifeBack = function () {
+    // The Report a bug screen sits on top of everything: Back closes it first.
+    if (document.querySelector(".vrb-back")) { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); return true; }
+    return back();
+  };
 
   // ---- Render --------------------------------------------------------------------------------------------
   function render() {
@@ -1055,10 +1065,13 @@
       '<li class="item"><a href="https://www.youtube.com/results?search_query=overtime+pay+rules+explained+hourly+workers">Overtime pay rules explained (YouTube)</a></li>' +
       '<li class="item"><a href="https://www.youtube.com/results?search_query=tips+and+taxes+explained+for+servers">Tips and taxes explained (YouTube)</a></li>' +
       "</ul></div>";
+    html += '<h2>Report a bug</h2><div class="card"><p class="small" style="margin-top:0">Something not working right? Tell us, and it goes to the people who fix Payday Life. You see exactly what is sent before you send it.</p>' +
+      '<button class="btn" data-act="report-bug">Report a bug</button></div>';
     html += '<h2>About</h2><div class="card small">' +
       '<p style="margin-top:0">Payday Life is a free Victis app. No account, no ads, no tracking.</p>' +
       "<p>Your shifts, tips, bills and paychecks are kept only on this phone. Paychecks and take-home pay are estimates from what you log. Your real paystub is what counts.</p>" +
-      "<p>The paystub check sends only the photo you pick and what you logged for that pay period, and only when you press Check it. Nothing it sends is kept unless you turn on Help teach the Victis AI, and the photo is never kept.</p></div>";
+      "<p>The paystub check sends only the photo you pick and what you logged for that pay period, and only when you press Check it. Nothing it sends is kept unless you turn on Help teach the Victis AI, and the photo is never kept.</p>" +
+      "<p>Report a bug sends your words, the app version and the Android version to the Victis bug intake (bugs.victis.systems), only when you tap Send. A report written with no connection waits on your phone and goes when it's back online.</p></div>";
     if (data.ai.key) html += '<div style="margin-top:18px"><button class="btn danger wide" data-act="forget-key">Remove my AI key from this phone and the server</button></div>';
     html += '<div style="margin-top:12px"><button class="btn danger wide" data-act="wipe">Delete everything</button></div>';
     return html;
@@ -1378,6 +1391,7 @@
       case "export": exportBackup(); break;
       case "export-csv": exportCsv(); break;
       case "import": document.getElementById("f-import").click(); break;
+      case "report-bug": if (window.VictisReportBug) window.VictisReportBug.open(); break;
       case "forget-key":
         if (!confirm("Remove your AI key? Any AI balance left on it is lost, and anything it taught the Victis AI is deleted. Your shifts and bills stay.")) return;
         // Delete what this key taught first: once the key is gone, it can't be asked for again.
@@ -1464,6 +1478,8 @@
   takePhoneAction();
   // A delete of what this app taught that couldn't reach the server last time: try again now.
   if (readLocal(FORGET_KEY) === "1" && data.ai.key) forgetIfPending();
+  // Report a bug: a report that waited for a connection goes now, or when the phone is back online.
+  if (window.VictisReportBug) window.VictisReportBug.init({ app: "victis-payday-life", name: "Payday Life", version: APP_VERSION });
 })();
 </script>
 </body>

@@ -1,6 +1,6 @@
 # Payday Life privacy
 
-Payday Life is made by Victis. In short: what you log stays on your phone, and the only thing that ever goes online is the optional, paid AI paystub check, when you press its button.
+Payday Life is made by Victis. In short: what you log stays on your phone, and the only things that ever go online are the optional, paid AI paystub check, when you press its button, and a bug report, when you send one.
 
 - **No account, no ads, no tracking.** There's no sign-up, no analytics, no ad library and no crash reporter. The app uses no Google services.
 - **Your shifts, tips, bills and paychecks stay on your phone.** They're kept in the app's own storage and never sent anywhere. There's no cloud sync. Google cloud backup is turned off for the app.
@@ -9,6 +9,7 @@ Payday Life is made by Victis. In short: what you log stays on your phone, and t
 - **Help teach the Victis AI (optional, off by default).** A switch in Settings, kept only on your phone. It's off unless you turn it on. When it's on, what the paystub check sends (your numbers for that pay period, never the photo) and the answer it gets back are kept on the Victis server for up to a year to make the AI better. They're kept under an anonymous id made from your AI key, with only the day: no name, email, phone number or time of day. The first time you use the check with it on, you get 3¢ of free AI, one time only; it's never refilled, and after that the check uses AI blocks. Turn it off any time and everything this app taught is deleted from the server right away. If your phone is offline, it's deleted the next time the app is online. Removing your AI key deletes it too.
 - **Why the AI check is online.** The AI behind it took 1.5 years to develop, and keeping it on the server stops it being copied.
 - **AI blocks.** Your AI key is a random code kept on your phone. It isn't linked to your name, email or phone number. Removing it in Settings deletes it from the server too.
+- **Report a bug.** Report a bug (in Settings) sends your words, the app version and the Android version to the Victis bug intake (bugs.victis.systems), only when you tap Send. A report written with no connection waits on your phone and goes when it's back online. The screen shows exactly what will be sent first. No name, email, location or anything that identifies you or your phone is sent, and the intake keeps no record of who sent it.
 - **Reminders and the widget.** If you turn reminders on, the app works out when they're due on your phone and your phone's own alarm shows them. Nothing about them goes online. Reminders and the widget hide amounts when you've chosen to hide amounts, and the lock screen shows only "Payday Life · Reminder".
 - **Links.** The YouTube links in Settings open in your phone's browser, outside the app.
 - **Deleting everything.** Settings > Delete everything removes all your shifts, bills and paychecks from the phone. Uninstalling the app does the same.

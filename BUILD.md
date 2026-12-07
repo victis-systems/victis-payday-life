@@ -7,7 +7,7 @@ The Android app lives in `android-app/`. It wraps the web app (`index.html` and 
 | App ID (package name) | `systems.victis.paydaylife` (permanent once the app is published) |
 | Target and compile SDK | Android 16 (API 36) |
 | Minimum Android version | 7.0 (API 24) |
-| Permissions | Internet (only the paid AI paystub check), notifications (only the reminders the person turns on; Android asks first), start at boot (only to set those reminders again after a restart). No exact alarms, wake locks or background service. |
+| Permissions | Internet (only the paid AI paystub check, and Report a bug when the person taps Send), notifications (only the reminders the person turns on; Android asks first), start at boot (only to set those reminders again after a restart). No exact alarms, wake locks or background service. |
 
 ## What you need
 
@@ -63,7 +63,7 @@ cd android-app/android
 
 ## How the Android app differs from the website
 
-- **Internet only for the paystub check.** The page loads nothing from outside: backups are a JSON file and the shifts export is a CSV file, both made on the phone. If `index.html` ever loads a library from cdnjs, `npm run sync` stops and says so.
+- **Internet only for the paystub check and Report a bug.** The page loads nothing from outside: backups are a JSON file and the shifts export is a CSV file, both made on the phone. If `index.html` ever loads a library from cdnjs, `npm run sync` stops and says so.
 - **Saving files.** Backups and exports open Android's "Save to" screen. Importing a backup and picking a paystub photo use Android's file picker.
 - **Links** (the YouTube videos) open in the phone's browser.
 - **Data** is kept in the app's private storage on the phone. Google cloud backup is turned off for the app.
