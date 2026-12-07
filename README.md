@@ -13,3 +13,5 @@ A free Victis Life app for Android, built for F-Droid. No account, no ads, no tr
 - **AI paystub check (paid, optional):** compares a photo of your paystub with what you logged. See [PRIVACY.md](PRIVACY.md) for exactly what it sends. Nothing it sends is kept unless you turn on Help teach the Victis AI in Settings (off by default), which keeps your numbers and the answer (never the photo) for up to a year under an anonymous id and gives a one-time 3¢ free start.
 
 Building: [BUILD.md](BUILD.md). License: all rights reserved (private, not open source).
+
+Note: website only.
