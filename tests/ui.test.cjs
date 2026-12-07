@@ -1,7 +1,8 @@
 // Runs the real index.html and pay.js in jsdom (no browser, no network) and walks through the app:
 // setup, clocking in and out, a shift with tips, the money you have, a bill, the verdict, a paycheck,
 // marking the bill paid, the Back hook, backups, the CSV export guard and the paystub check (with the photo
-// reader stubbed). Nothing may call fetch or XMLHttpRequest: the app makes no network requests.
+// reader stubbed) and Report a bug. Nothing but Report a bug may call fetch or XMLHttpRequest, and its
+// test fakes the intake.
 //   npm test
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -16,6 +17,9 @@ function open(seed, opts) {
   // A fresh start with a pending delete left over: it is tried again right away.
   let html = fs.readFileSync(path.join(root, "index.html"), "utf8");
   html = inline(html);
+  // The Report a bug kit, inlined the same way (its comment's closing script tag is escaped so the page still parses).
+  const kit = fs.readFileSync(path.join(root, "victis-report-bug.js"), "utf8").replace(/<\/script>/gi, "<\\/script>");
+  html = html.replace('<script src="victis-report-bug.js"></script>', () => "<script>" + kit + "</script>");
   const errors = [];
   const native = [];
   native.pending = opts.action || null;
@@ -729,9 +733,80 @@ test("data saved by the old version with an AI key still loads, and the key is d
   old.close();
 });
 
-test("the page has no network code at all", () => {
+test("the page has no network code at all (only the Report a bug kit goes online)", () => {
   for (const f of ["index.html", "pay.js", "paystub.js"]) {
     const src = fs.readFileSync(path.join(root, f), "utf8");
-    assert.doesNotMatch(src, /\bfetch\s*\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|https?:\/\/(?!www\.youtube\.com\/)[a-z]/i, f);
+    assert.doesNotMatch(src, /\bfetch\s*\(|XMLHttpRequest|sendBeacon|WebSocket|EventSource|https?:\/\/(?!www\.youtube\.com\/|bugs\.victis\.systems\/report\b)[a-z]/i, f);
   }
+  // The kit posts to the bug intake and nowhere else.
+  const kit = fs.readFileSync(path.join(root, "victis-report-bug.js"), "utf8");
+  assert.deepEqual([...new Set(kit.match(/https?:\/\/[a-z0-9.-]+/gi))], ["https://bugs.victis.systems"]);
+});
+
+test("Report a bug in Settings: sends online, waits offline, and sends by itself when back online", async () => {
+  // The bug intake is faked: nothing here reaches the real https://bugs.victis.systems (its limits are shared).
+  let online = true;
+  const posts = [];
+  const app = open();
+  setUp(app);
+  const w = app.w, d = app.d;
+  Object.defineProperty(w.navigator, "onLine", { configurable: true, get: () => online });
+  Object.defineProperty(w.navigator, "userAgent", { configurable: true, get: () => "Mozilla/5.0 (Linux; Android 16; Pixel) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Mobile Safari/537.36" });
+  w.fetch = (url, opts) => {
+    if (!online) return Promise.reject(new Error("offline"));
+    posts.push({ url, method: opts.method, body: JSON.parse(opts.body), credentials: opts.credentials });
+    return Promise.resolve({ ok: true, status: 202 });
+  };
+  const wait = async (cond, what) => { for (let i = 0; i < 100 && !cond(); i++) await new Promise((r) => setTimeout(r, 10)); assert.ok(cond(), what); };
+  const write = (text) => { const ta = d.getElementById("vrb-text"); ta.value = text; ta.dispatchEvent(new w.Event("input", { bubbles: true })); };
+  const status = () => d.querySelector(".vrb [role=status]").textContent;
+
+  // The version sent is the app's real version.
+  const gradle = fs.readFileSync(path.join(root, "android-app/android/app/build.gradle"), "utf8");
+  const version = /versionName "([^"]+)"/.exec(gradle)[1];
+  assert.match(fs.readFileSync(path.join(root, "index.html"), "utf8"), new RegExp('var APP_VERSION = "' + version.replace(/\./g, "\.") + '"'));
+  // The kit is the unchanged master copy.
+  const master = path.resolve(root, "../_kits/report-bug/web/victis-report-bug.js");
+  if (fs.existsSync(master)) assert.equal(fs.readFileSync(path.join(root, "victis-report-bug.js"), "utf8").replace(/\r\n/g, "\n"), fs.readFileSync(master, "utf8").replace(/\r\n/g, "\n"));
+
+  app.click("[data-tab=settings]");
+  app.click("[data-act=report-bug]");
+  assert.ok(d.querySelector(".vrb-back"), "the Report a bug screen opens");
+  assert.match(d.querySelector(".vrb").textContent, /Payday Life/);
+  assert.equal(d.querySelector(".vrb-send").disabled, true, "Send is off until there are real words");
+
+  // Online: one report with only the app, the version, the Android version and the words.
+  write("The overtime on my second shift came out wrong.");
+  assert.match(d.querySelector(".vrb-what").textContent, new RegExp("Version: " + version.replace(/\./g, "\.")));
+  assert.match(d.querySelector(".vrb-what").textContent, /Android 16/);
+  d.querySelector(".vrb-send").click();
+  await wait(() => /sent/.test(status()), "says it was sent");
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].url, "https://bugs.victis.systems/report");
+  assert.equal(posts[0].method, "POST");
+  assert.equal(posts[0].credentials, "omit");
+  assert.deepEqual(posts[0].body, { app: "victis-payday-life", version, android: "16", description: "The overtime on my second shift came out wrong." });
+  assert.equal(w.VictisReportBug.pendingCount(), 0);
+  // Android's Back closes the screen first and stays in Settings.
+  assert.equal(w.paydayLifeBack(), true);
+  assert.equal(d.querySelector(".vrb-back"), null);
+  assert.match(app.text(), /Settings/);
+
+  // Offline: it waits on the phone.
+  online = false;
+  app.click("[data-act=report-bug]");
+  write("The widget still shows last week's hours.");
+  d.querySelector(".vrb-send").click();
+  await wait(() => /offline/.test(status()), "says it waits");
+  assert.equal(w.VictisReportBug.pendingCount(), 1);
+  assert.equal(posts.length, 1, "nothing sent while offline");
+  w.paydayLifeBack();
+
+  // Back online: it sends by itself.
+  online = true;
+  w.dispatchEvent(new w.Event("online"));
+  await wait(() => w.VictisReportBug.pendingCount() === 0, "the waiting report went");
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1].body.description, "The widget still shows last week's hours.");
+  assert.deepEqual(app.errors, []);
 });

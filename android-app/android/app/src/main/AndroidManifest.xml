@@ -3,19 +3,25 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <!--
-      No internet. Shifts, tips, paychecks, bills, backups and the paystub check
-      all work on the phone: the paystub check reads the photo the person picks
-      with the text reader that ships inside the app (lib/), and the photo never
-      leaves the phone. The INTERNET line below strips the permission if a
-      library (Capacitor) tries to add it. Links (videos) open in the phone's
-      own browser.
+      Internet is used only to send a bug report the person writes (Report a
+      bug in Settings, and only when they tap Send): their words, the app
+      version and the Android version go to the Victis bug intake at
+      https://bugs.victis.systems/report. Nothing else in the app goes online.
+      Shifts, tips, paychecks, bills, backups and the paystub check all work
+      on the phone with no connection: the paystub check reads the photo the
+      person picks with the text reader that ships inside the app (lib/), and
+      the photo never leaves the phone. Links (videos) open in the phone's own
+      browser.
+      Derek, 2026-12-07: "add the internet permission and say internet
+      permission is optional for all these apps. It only is ever needed for
+      you to send us a bug report".
       Notifications are for the reminders the person turns on in Settings
       (payday, a bill due tomorrow, still on the clock). Android asks them
       first. Start at boot is only so those reminders still come after the
       phone restarts: Android forgets alarms then. The app asks for no other
       permissions, and needs no exact alarms, wake locks or background service.
     -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 

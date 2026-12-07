@@ -1,6 +1,6 @@
 # Builds an unsigned debug APK and an unsigned release bundle of the Android
 # app, checks that the app asks only for notifications and start at boot (for
-# reminders) and never for internet, then opens the APK on a silent emulator
+# reminders) and internet only for Report a bug, then opens the APK on a silent emulator
 # (no audio) to check the page loads, walks through setup, a shift, a bill and
 # the paycheck inside the real WebView, and checks Back. Nothing here signs,
 # uploads to Play, or uses any secret.
@@ -93,12 +93,9 @@ jobs:
             echo "::error::The APK asks for a permission that isn't in android-app/allowed-permissions.txt."
             exit 1
           fi
-          # A Life app keeps everything on the phone (.github/fdroid/F-DROID.md, rule 4):
-          # no internet, not even for the paystub check, which reads the photo on the phone.
-          if grep -q "android.permission.INTERNET" permissions.txt; then
-            echo "::error::The APK asks for internet access. Payday Life must work with no internet."
-            exit 1
-          fi
+          # Internet is allowed only for Report a bug, and is listed in allowed-permissions.txt.
+          # Derek, 2026-12-07: "add the internet permission and say internet permission is optional for all these apps. It only is ever needed for you to send us a bug report".
+          # The app must still work with no connection: the paystub check reads the photo on the phone.
           "$AAPT2" dump badging "$APK" | grep -E "^(package|sdkVersion|targetSdkVersion|application-label):"
 
       - uses: actions/upload-artifact@v4

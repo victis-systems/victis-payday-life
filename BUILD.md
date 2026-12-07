@@ -7,7 +7,7 @@ The Android app lives in `android-app/`. It wraps the web app (`index.html`, `pa
 | App ID (package name) | `systems.victis.paydaylife` (permanent once the app is published) |
 | Target and compile SDK | Android 16 (API 36) |
 | Minimum Android version | 7.0 (API 24) |
-| Permissions | Notifications (only the reminders the person turns on; Android asks first) and start at boot (only to set those reminders again after a restart). No internet: the manifest removes it. No exact alarms, wake locks or background service. |
+| Permissions | Internet (only for Report a bug, when the person taps Send), notifications (only the reminders the person turns on; Android asks first) and start at boot (only to set those reminders again after a restart). No exact alarms, wake locks or background service. |
 
 ## What you need
 
@@ -31,7 +31,7 @@ The APK is at `android-app/android/app/build/outputs/apk/debug/app-debug.apk`. I
 
 Run `npm run sync` again whenever `index.html`, `pay.js`, `paystub.js` or `lib/` changes, so the app gets the new version.
 
-GitHub also checks every pull request (the "Android debug build" check). It builds a debug APK and an unsigned release bundle, checks the app asks only for the permissions in `android-app/allowed-permissions.txt` (notifications and start at boot, for reminders) and never for internet, then opens the APK on a silent emulator. With the emulator's Wi-Fi and data switched off, it walks through setup, clocking in and out, a shift with tips, a bill, the verdict on the Payday screen, a paycheck and the paystub check (the real reader reads a drawn paystub) inside the real WebView, and checks that Back closes a screen first and then sends the app to the background. Then it turns reminders on, checks a reminder is posted by the app's own alarm, that the home-screen widget is offered and has its data, and that the widget's Clock in button clocks in. Screenshots and the log are attached to that run under Artifacts.
+GitHub also checks every pull request (the "Android debug build" check). It builds a debug APK and an unsigned release bundle, checks the app asks only for the permissions in `android-app/allowed-permissions.txt` (notifications and start at boot, for reminders, and internet, only for Report a bug), then opens the APK on a silent emulator. With the emulator's Wi-Fi and data switched off, it walks through setup, clocking in and out, a shift with tips, a bill, the verdict on the Payday screen, a paycheck and the paystub check (the real reader reads a drawn paystub) inside the real WebView, and checks that Back closes a screen first and then sends the app to the background. Then it turns reminders on, checks a reminder is posted by the app's own alarm, that the home-screen widget is offered and has its data, and that the widget's Clock in button clocks in. Screenshots and the log are attached to that run under Artifacts.
 
 ## Tests
 
@@ -83,7 +83,7 @@ cd android-app/android
 
 ## How the Android app differs from the website
 
-- **No internet.** The page loads nothing from outside: backups are a JSON file, the shifts export is a CSV file and the paystub reader runs from `lib/`, all on the phone. If `index.html` ever loads a library from cdnjs, `npm run sync` stops and says so, and it stops if a file of the paystub reader is missing from `lib/`.
+- **The internet permission is optional and is only ever used to send a bug report you write. Nothing else in the app goes online, and your data stays on your phone.** Report a bug (in Settings) sends your words, the app version and the Android version to the Victis bug intake (bugs.victis.systems), only when you tap Send. A report written with no connection waits on your phone and goes when it's back online. The page loads nothing from outside: backups are a JSON file, the shifts export is a CSV file and the paystub reader runs from `lib/`, all on the phone. If `index.html` ever loads a library from cdnjs, `npm run sync` stops and says so, and it stops if a file of the paystub reader is missing from `lib/`.
 - **Saving files.** Backups and exports open Android's "Save to" screen. Importing a backup and picking a paystub photo use Android's file picker.
 - **Links** (the YouTube videos) open in the phone's browser.
 - **Data** is kept in the app's private storage on the phone. Google cloud backup is turned off for the app.

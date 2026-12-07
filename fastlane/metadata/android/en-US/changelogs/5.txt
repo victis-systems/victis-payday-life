@@ -1,3 +1,3 @@
 • The paystub check is now free and works with no internet. Pick a photo of your paystub and your phone reads it itself. The photo never leaves your phone and isn't kept.
 • Check the numbers it found and fix any it misread, or type them in yourself. Then see missing hours, overtime paid at the wrong rate and tips that don't match.
-• No more AI, AI blocks or Help teach the Victis AI. The app no longer uses the internet at all.
+• No more AI, AI blocks or Help teach the Victis AI. The internet permission is optional and is only ever used to send a bug report you write.

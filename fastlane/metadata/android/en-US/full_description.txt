@@ -17,11 +17,15 @@ WHAT YOU DO IN IT
 
 NO TRACKING
 
-There's no account, no ads and no analytics, and the app doesn't ask for internet access at all. Your shifts, tips, bills, paychecks and paystub photos stay on your phone. Victis can't see them, and no one else can either.
+There's no account, no ads and no analytics. The internet permission is optional and is only ever used to send a bug report you write. Nothing else in the app goes online, and your data stays on your phone. Your shifts, tips, bills, paychecks and paystub photos stay on your phone. Victis can't see them, and no one else can either.
+
+NON-FREE NETWORK SERVICES
+
+Report a bug sends your words, the app version and the Android version to the Victis bug intake (bugs.victis.systems), only when you tap Send. The intake's code isn't open source. Nothing else in the app goes online.
 
 WHAT MAKES IT DIFFERENT
 
-Based on a search of F-Droid's public library on 12/4/2026, we found no other app that puts your pay and your bills together. Time trackers like Working Time Account and Track Work Time stop at hours, and subscription trackers like Subz track what you pay, not when you get paid. Payday Life joins shifts, tips and overtime with your bill due dates, so you can see before payday whether the money will be there. It uses no Google services, has no account and no tracking, doesn't ask for internet access, and runs nothing in the background. Reminders, if you turn them on, use one alarm for the next one, so it doesn't drain your battery.
+Based on a search of F-Droid's public library on 12/4/2026, we found no other app that puts your pay and your bills together. Time trackers like Working Time Account and Track Work Time stop at hours, and subscription trackers like Subz track what you pay, not when you get paid. Payday Life joins shifts, tips and overtime with your bill due dates, so you can see before payday whether the money will be there. It uses no Google services, has no account and no tracking, asks for internet only to send a bug report you write, and runs nothing in the background. Reminders, if you turn them on, use one alarm for the next one, so it doesn't drain your battery.
 
 FREE
 
